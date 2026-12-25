@@ -1,0 +1,279 @@
+package net.littleclass.tv
+
+import android.content.Context
+import android.util.AtomicFile
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+data class Lesson(
+    val id: String, val title: String, val english: String, val topic: String,
+    val pages: Int, val artwork: Int, val thumbnail: Int, val url: String? = null,
+    val cover: String? = null, val hero: String? = null, val revision: Int = 0
+)
+
+data class Course(
+    val id: String, val title: String, val subject: String, val stage: String,
+    val description: String, val cover: String?, val lessons: List<Lesson>, val offlineOnly: Boolean = false
+)
+
+fun builtInCourse() = Course("builtin", "童话英语启蒙", "英语", "",
+    "跟着小狐狸、麦克斯和小兔皮普探索地点、衣物、蔬菜与四季，练习用英语表达喜好。",
+    null, builtInLessons())
+
+data class Bookmark(val index: Int, val count: Int) {
+    val done get() = count > 1 && index == count - 1
+    val resume get() = if (done) 0 else index
+}
+
+fun builtInLessons() = listOf(
+    Lesson("story0", "小小英语探险家", "Foxy’s Big Trip", "地点与衣物   ·   I like … best.",
+        44, R.drawable.story0, R.drawable.scene0),
+    Lesson("story1", "麦克斯的假日", "Max Goes on Holiday", "蔬菜与圣诞节   ·   Max 的假日故事",
+        48, R.drawable.story1, R.drawable.scene1),
+    Lesson("story2", "小兔皮普的四季野餐", "Pip’s Picnic", "四季与喜好   ·   I like / I don’t like",
+        30, R.drawable.story2, R.drawable.scene2)
+)
+
+fun normalizeAddress(raw: String): String {
+    val s = raw.trim().trimEnd('/')
+    val u = (if ("://" in s) s else "https://$s").toHttpUrlOrNull()
+        ?: throw IllegalArgumentException("请输入服务器地址")
+    require(u.isHttps && u.username.isEmpty() && u.password.isEmpty() &&
+        u.query == null && u.fragment == null && u.encodedPath == "/") {
+        "请填写 HTTPS 站点根地址，无需加课程路径"
+    }
+    return u.toString().trimEnd('/')
+}
+
+private fun uniqueKey(value: String) = MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+
+class Library(private val context: Context, private val transport: OkHttpClient? = null) {
+    private val prefs = context.getSharedPreferences("library",Context.MODE_PRIVATE)
+    private val client by lazy {
+        transport ?: OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .connectTimeout(8,TimeUnit.SECONDS).callTimeout(40,TimeUnit.SECONDS).build()
+    }
+    var source: String
+        get() = prefs.getString("site","").orEmpty()
+        private set(value) { prefs.edit().putString("site",value).apply() }
+    var last: String
+        get() = prefs.getString("last","story0").orEmpty()
+        set(value) { prefs.edit().putString("last",value).apply() }
+
+    fun bookmark(lesson: Lesson): Bookmark {
+        val count = if(lesson.pages>0 && !needsDownload(lesson)) lesson.pages
+            else prefs.getInt(lesson.id+".count",lesson.pages)
+        return Bookmark(prefs.getInt(lesson.id,0).coerceIn(0,(count-1).coerceAtLeast(0)),count)
+    }
+
+    // The first run after upgrading restores previously downloaded classes. An explicit
+    // empty list is meaningful: never silently re-subscribe after the last removal.
+    fun subscriptions(catalog: List<Course>): List<String> {
+        val key = "subscriptions." + uniqueKey(source)
+        val raw = prefs.getString(key,null)
+        if (raw == null) {
+            val initial = catalog.filter { c -> c.id=="builtin" || c.lessons.any { cached(it) || it.id == last } }
+                .map { it.id }
+            saveSubscriptions(initial)
+            return initial
+        }
+        val values = JSONArray(raw)
+        return List(values.length()) { values.getString(it) }
+    }
+
+    fun saveSubscriptions(ids: List<String>) {
+        prefs.edit().putString("subscriptions."+uniqueKey(source), JSONArray(ids.distinct()).toString()).apply()
+    }
+
+    fun selectedId(course: Course) = prefs.getString("focus."+course.id,null)
+    fun rememberSelection(course: Course, lesson: Lesson) {
+        prefs.edit().putString("focus."+course.id,lesson.id).apply()
+    }
+    fun save(lesson: Lesson, index: Int, count: Int) {
+        if (count in 1..9999 && index in 0 until count) {
+            prefs.edit().putInt(lesson.id,index).putInt(lesson.id+".count",count).apply()
+        }
+    }
+
+    private fun local(id: String) = File(context.filesDir,"$id.html")
+    fun cached(lesson: Lesson) = lesson.url == null || local(lesson.id).isFile
+    fun stream(lesson: Lesson): InputStream =
+        if (lesson.url == null) context.assets.open("lessons/${lesson.id}.html")
+        else AtomicFile(local(lesson.id)).openRead()
+
+    private fun request(url: String, limit: Int): ByteArray {
+        return client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (response.code in listOf(401,403)) throw IOException("服务器未授权这台电视访问课程")
+            if (!response.isSuccessful) throw IOException("获取课程失败，服务器返回 ${response.code}")
+            val body = response.body
+            require(body.contentLength() <= limit) { "课件超过大小限制" }
+            val source = body.source()
+            require(!source.request(limit.toLong()+1)) { "课件超过大小限制" }
+            source.readByteArray()
+        }
+    }
+
+    private fun identifier(obj: JSONObject): String {
+        val id = obj.text("code").ifBlank { obj.getString("id") }
+        require(id.matches(Regex("[a-zA-Z0-9_-]{1,100}"))) { "课程编号无效" }
+        return id
+    }
+
+    private fun parse(site: String, rows: JSONArray, offline: Boolean = false): List<Course> {
+        fun JSONObject.image(field: String): String? {
+            val path = text(field)
+            return if (path.matches(Regex("/images/[a-zA-Z0-9_-]+[.](png|jpe?g|webp|gif)", RegexOption.IGNORE_CASE)))
+                site + path else null
+        }
+        return buildList {
+            for(i in 0 until rows.length()) {
+                val course = rows.getJSONObject(i)
+                val items = course.getJSONArray("lessons")
+                if (items.length()==0 || !course.optBoolean("published",true)) continue
+                val base = "$site/api/courses/${identifier(course)}"
+                val title = course.getString("title")
+                val cover = course.image("cover")
+                val lessons = List(items.length()) { j ->
+                    val item = items.getJSONObject(j)
+                    val url = "$base/lessons/${identifier(item)}"
+                    val card = item.image("cover")
+                    val hero = item.image("hero")
+                    Lesson("web"+uniqueKey(url),item.getString("title"),item.text("subtitle"),
+                        item.text("description").ifBlank { title },
+                        item.optInt("pageCount").coerceIn(0,9999),0,0,url,
+                        card ?: hero ?: cover,hero ?: card ?: cover,item.optInt("revision"))
+                }.distinctBy { it.id }.filter { !offline || cached(it) }
+                if (lessons.isEmpty()) continue
+                add(Course("course"+uniqueKey(base),title,course.text("subject").ifBlank { "综合" },
+                    course.text("stage"),course.text("description"),
+                    cover ?: lessons.firstNotNullOfOrNull { it.cover },lessons,offline))
+            }
+        }.distinctBy { it.id }
+    }
+
+    private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key).trim()
+
+    private fun manifest(site: String) = File(context.filesDir,"list-"+uniqueKey(site))
+    private fun saved(site: String) = runCatching {
+        JSONObject(AtomicFile(manifest(site)).readFully().decodeToString())
+    }.getOrNull()
+
+    fun offlineCourses(): List<Course> = runCatching {
+        val site=source
+        val data=saved(site) ?: return emptyList()
+        parse(site,data.getJSONArray("courses")) + parse(site,data.optJSONArray("offline") ?: JSONArray(),true)
+    }.getOrDefault(emptyList())
+
+    suspend fun syncCourses(raw: String) = withContext(Dispatchers.IO) {
+        val site = normalizeAddress(raw)
+        val bytes = request("$site/api/courses",8*1024*1024)
+        val fresh = JSONObject(bytes.decodeToString()).getJSONArray("courses")
+        val result = parse(site,fresh)
+        // Keep an offline shelf for previously downloaded subscriptions missing from a
+        // successful refresh. Never import this private list from a network response.
+        val retained = JSONArray()
+        val old = saved(site)
+        val available = result.mapTo(mutableSetOf()) { it.id }
+        val chosen = prefs.getString("subscriptions."+uniqueKey(site),null)?.let { JSONArray(it) }
+        val subscribed = chosen?.let { a -> List(a.length()) { a.getString(it) }.toSet() }
+        if(old!=null) for(key in listOf("courses","offline")) {
+            val rows=old.optJSONArray(key) ?: continue
+            for(i in 0 until rows.length()) {
+                val course=rows.getJSONObject(i)
+                val id="course"+uniqueKey("$site/api/courses/${identifier(course)}")
+                if ((subscribed==null || id in subscribed) && available.add(id)) retained.put(course)
+            }
+        }
+        val offline=parse(site,retained,true)
+        val data=JSONObject().put("courses",fresh).put("offline",retained)
+        write(manifest(site),data.toString().encodeToByteArray())
+        source = site
+        result+offline
+    }
+
+    fun needsDownload(lesson: Lesson) = !cached(lesson) || (lesson.url != null && lesson.revision > 0 &&
+        prefs.getInt("revision."+lesson.id,0) != lesson.revision)
+
+    private val lessonLock = Mutex()
+    suspend fun download(lesson: Lesson, force: Boolean = true) = withContext(Dispatchers.IO) {
+        lessonLock.withLock {
+            if (!force && !needsDownload(lesson)) return@withLock
+            // Allow room for the signed player injected into a 20 MiB upload.
+            val bytes = request(requireNotNull(lesson.url),21*1024*1024)
+            require(isPlayerDocument(bytes.decodeToString())) { "这份文件不是兼容的独立课件，已保留原文件" }
+            write(local(lesson.id),bytes)
+            prefs.edit().putInt("revision."+lesson.id,lesson.revision).apply()
+        }
+    }
+
+    // Keep only sampled bitmaps in RAM. The image bed gives each replacement a new path.
+    private val images = object: LruCache<String, Bitmap>(16*1024*1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val imageLocks = Array(3) { Mutex() }
+    suspend fun saveArt(course: Course) = withContext(Dispatchers.IO) {
+        val urls = course.lessons.flatMap { listOfNotNull(it.cover,it.hero) } + listOfNotNull(course.cover)
+        for (url in urls.distinct()) {
+            val id=uniqueKey(url)
+            imageLocks[(id.hashCode() and Int.MAX_VALUE) % imageLocks.size].withLock {
+                val file=File(context.cacheDir,"art-$id")
+                if (!file.exists()) try {
+                    write(file,request(url,1024*1024))
+                } catch (_: IOException) { /* A missing picture must not block playback. */ }
+                catch (_: IllegalArgumentException) { /* Oversize artwork falls back to the course tile. */ }
+            }
+        }
+    }
+
+    suspend fun image(url: String, large: Boolean): Bitmap? = withContext(Dispatchers.IO) {
+        val id = uniqueKey(url)
+        val key = "$id-$large"
+        imageLocks[(id.hashCode() and Int.MAX_VALUE) % imageLocks.size].withLock {
+            images.get(key)?.let { return@withLock it }
+            val file = File(context.cacheDir,"art-$id")
+            val bytes = if (file.exists()) file.readBytes() else request(url,1024*1024)
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds=true }
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+            if (opts.outWidth !in 1..8192 || opts.outHeight !in 1..8192) return@withLock null
+            opts.inJustDecodeBounds=false
+            val limit = if (large) 2048 else 768
+            opts.inSampleSize=1
+            while (maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize > limit) opts.inSampleSize *= 2
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)?.also {
+                images.put(key,it)
+                if (!file.exists()) runCatching { write(file,bytes) }
+            }
+        }
+    }
+
+    private fun write(file: File, bytes: ByteArray) {
+        val target = AtomicFile(file)
+        val output = target.startWrite()
+        try {
+            output.write(bytes)
+            target.finishWrite(output)
+        } catch(e: Exception) {
+            target.failWrite(output)
+            throw e
+        }
+    }
+}
+
+fun isPlayerDocument(text: String) = "<html" in text && "id=\"stage\"" in text &&
+    "id=\"toolbar\"" in text && "LessonPlayer.mount(" in text && "</html>" in text

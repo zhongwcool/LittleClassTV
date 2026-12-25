@@ -1,0 +1,25 @@
+/* One 16:9 artboard, including scene, effects, targets and captions.
+   The Android adapter sets --bar to zero. Desktop controls overlay the ground. */
+#stage[data-frame="16x9"] {aspect-ratio:16 / 9}
+#lesson.player-fit > #stage[data-frame="16x9"] {
+  width:min(100%, 100dvh * 16 / 9);
+  --overlap:max(0px, var(--bar) - max(0px,(100dvh - 56.25vw) / 2));
+}
+#lesson.player-fit > #toolbar {position:absolute; inset:auto 0 0; z-index:5}
+#lesson.player-fit > .player-edges {bottom:0}
+#stage .backdrop > img {object-fit:contain}
+#stage .ribbon {bottom:calc(3.8% + var(--overlap,0px))}
+#stage .hanger {top:14.5%; height:61.5%}
+#stage .mini-rail {bottom:calc(3% + var(--overlap,0px))}
+#stage .album .photo-view, #stage .pick .photo-view, #stage .review-picture, #jump-places img {aspect-ratio:16 / 9}
+#stage .album-photos {width:71%}
+#stage .say .pick {width:64%}
+#stage .say .sentence {min-height:11.8cqw}
+#stage .album, #stage .closet-overview, #stage .game, #stage .say, #stage .review, #stage .best-intro {
+  bottom:var(--overlap,0px);
+}
+#stage .hero {top:18%}
+#stage .fox-touch {inset:6% 6% 15% 43%}
+@media (min-aspect-ratio: 1776/1000) and (max-aspect-ratio: 1780/1000) {
+  #lesson.player-fit > .player-edges {display:none}
+}

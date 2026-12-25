@@ -1,0 +1,72 @@
+/* TV never needs a mouse target at the top or a permanent footer. */
+html,body {width:100%;height:var(--television,100vh)!important;min-height:var(--television,100vh)!important;margin:0;overflow:hidden}
+#lesson.player-fit { position:fixed!important; inset:0!important }
+#lesson.player-fit { --bar:0px!important; height:var(--television,100%)!important }
+#lesson.player-fit > #stage { width:min(100%,var(--television,100vh) * var(--stage-ratio))!important }
+#lesson #toolbar,.player-tools,#index[open] { display:none!important }
+#index::backdrop { background:transparent!important; backdrop-filter:none!important }
+#tv-panel, #tv-line, #tv-pager {
+    position:fixed; z-index:2147483645; box-sizing:border-box; pointer-events:none;
+    font:600 1.65vw/1.45 sans-serif; color:#fffaf0;
+}
+#tv-panel *, #tv-line *, #tv-pager * { box-sizing:border-box }
+#tv-panel:empty,#tv-line:empty,#tv-pager:empty {display:none}
+#tv-panel {
+    inset:0; display:grid; place-items:center; background:#021d21a8;
+}
+#tv-panel.tv-mode-tools { align-items:start;background:linear-gradient(#031b2188,transparent 27%) }
+#tv-panel .tv-sheet {
+    width:70vw; background:#fffaf0; color:#103c38;
+    border-radius:2vw; padding:2.4vw; box-shadow:0 .7vw 3vw #06212255;
+}
+#tv-panel.tv-mode-tools .tv-sheet {
+    width:auto; max-width:96vw; margin-top:1.8vw; padding:.7vw;
+    box-shadow:0 .5vw 2vw #10151138;
+}
+#tv-panel .tv-name { font-size:2.5vw; margin:0 0 1.6vw; font-weight:900 }
+#tv-panel .tv-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.85vw }
+#tv-panel.tv-mode-tools .tv-grid { display:flex;gap:.2vw }
+#tv-panel .tv-item {
+    padding:1.2vw .65vw; background:#e4eee6; text-align:center; color:#153d38;
+    border-radius:1.18vw; font-size:1.8vw; position:relative;
+}
+#tv-panel.tv-mode-tools .tv-item {font-size:1.61vw;padding:1vw 1.45vw;background:transparent;white-space:nowrap}
+#tv-panel .tv-item span {display:block;color:inherit;font-size:1.33vw;font-weight:500;opacity:.9}
+#tv-panel .tv-item.marked::before {content:'✓ ';font-weight:bold}
+#tv-panel .tv-item.focused {background:#036b5f; color:#fffdf2;box-shadow:0 .32vw 0 #004a3f}
+#tv-panel .tv-hint {color:#426660; font-size:1.4vw; margin-top:1.8vw}
+#tv-line, #tv-pager {
+    padding:.64vw 1.38vw; background:#092c2cf2; border-radius:5vw; font-size:1.46vw;
+    max-width:90vw; white-space:nowrap; box-shadow:0 .2vw .7vw #0002;
+}
+/* Pip's exercise cards need room for the remote hint without moving on focus. */
+#stage[data-frame="16x9"] #page > article.spread { padding-bottom:5.8cqw }
+#tv-line {left:50%;bottom:1vw;transform:translateX(-50%)}
+#tv-line.above {top:1vw;bottom:auto}
+#tv-line.compact {bottom:.32vw;line-height:1.3;padding-block:.36vw}
+#tv-line b,#tv-pager b {color:#ffdb83}
+#tv-pager {right:3vw; top:2.3vw}
+#tv-pager i {width:8vw;background:#ffffff40;height:.42vw;display:inline-block;margin:0 .9vw .28vw;border-radius:.4vw}
+#tv-pager i span {display:block;height:100%;background:#ffcd63;border-radius:inherit}
+#stage button.tv-point {
+    outline:.38vw solid #ffbe2d!important; outline-offset:.26vw!important;
+    box-shadow:0 0 0 .29vw #fff,0 0 0 .76vw #fff,0 .6vw 1.6vw #09282570!important;
+    z-index:55!important;
+}
+/* Focus outlines must not change a target's geometry. A full-frame audio
+   button anchors its icon to one corner, so even a small scale moves it. */
+#stage button {scale:none!important}
+#stage button.tv-point.story-listen {
+    outline-offset:-.54vw!important;
+    box-shadow:inset 0 0 0 .65vw #fff!important;
+}
+#stage button.tv-point.story-listen i {
+    background:var(--pine,#086459);
+    box-shadow:0 0 0 .18vw #fff,0 0 0 .42vw #ffbe2d;
+}
+/* Preserve the anchor in earlier downloaded Foxy decks, too. Only the
+   decorative halo pulses. The word expands around the same center. */
+#stage button.spot {translate:-50% -50%; transform:none; animation:none}
+#stage .pick .photo[aria-pressed], #stage .mini.chosen {translate:none}
+#stage.speaking :is(.talk-icon,.listen-button svg,.meaning svg) {animation:none}
+#stage button.tv-point.miss {outline-color:#ec6e49!important}

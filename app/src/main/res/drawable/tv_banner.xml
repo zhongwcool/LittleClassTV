@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="320dp" android:height="180dp" android:drawable="@drawable/tv_field"/>
+    <item android:width="136dp" android:height="136dp" android:gravity="top|left"
+        android:left="14dp" android:top="20dp">
+        <bitmap android:src="@drawable/brand" android:gravity="fill" android:filter="true"/>
+    </item>
+    <item android:drawable="@drawable/wordmark"/>
+</layer-list>
