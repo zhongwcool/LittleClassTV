@@ -50,7 +50,8 @@
 ## 开发与验证
 
 - 在 Android Studio 打开项目根目录，使用自带的 JBR，安装 SDK 37 后运行 app。最低 Android API 为 25，建议配合近期版本的系统 WebView。旧电视是否支持课件使用的 CSS 容器单位和 Web Audio，需要实机测试。
-- Windows 构建命令为 `.\gradlew.bat :app:assembleDebug`。安装文件位于 `app/build/outputs/apk/debug/app-debug.apk`。调试版供内部体验，正式分发需配置自己的发布签名。
+- Windows 构建命令为 `.\gradlew.bat :app:assembleDebug`。安装文件位于 `app/build/outputs/apk/debug/app-debug.apk`。调试版供内部体验。正式分发可在仓库 Secrets 中配置 `KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；未配置时 Release 包会使用调试签名，便于安装验证。
+- 推送 `v*` tag 后，GitHub Actions 会按 tag 写入 `versionName` 和 `versionCode`（例如 `v2.0.1` 对应 `2.0.1` / `20001`），编译 Release APK 与 AAB，并发布到本仓库 Release：`LittleClassTV-vX.Y.Z.apk`、`LittleClassTV-vX.Y.Z.aab`。本地也可运行 `.\gradlew.bat :app:assembleRelease :app:bundleRelease -PVERSION_NAME=2.0.0 -PVERSION_CODE=20000`。
 - 单元测试运行 `.\gradlew.bat :app:testDebugUnitTest`。在专用模拟器上运行 `.\gradlew.bat -PisolatedTvTests :app:connectedDebugAndroidTest` 验证三期课件与遥控器操作。该参数为测试包使用独立应用 ID，保留课堂进度。也可用相同参数运行 `:app:assembleDebug :app:assembleDebugAndroidTest`，在独立测试设备安装两份测试 APK 后执行 `adb shell am instrument -w net.littleclass.tv.verification.test/androidx.test.runner.AndroidJUnitRunner`。
 - `app/src/main/assets/lessons` 仅存放 `story0.html`、`story1.html` 和 `story2.html`。单元测试会核对目录内文件与课程列表完全一致。图片资源在 `res/drawable-nodpi`。原有网页工程、播放器目录及 AceShareTV 均无需修改。
 - `LessonView.kt` 在加载时适配当前模板，`assets/tv/remote.js` 与 `remote.css` 处理电视操作。若未来更换课件生成器，请保留播放器接口和关键控件，并运行仪器测试验证目录、重听、互动、恢复页码及 CSS 布局。
