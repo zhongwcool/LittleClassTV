@@ -86,19 +86,24 @@ class MainActivity : ComponentActivity() {
 
         val scope = rememberCoroutineScope()
         val hub = remember { CourseHub(library,scope,::launch,::finish) }
+        val updates = remember {
+            UpdateHub(createAppUpdater(applicationContext), scope, updatesEnabled(applicationContext))
+        }
         LaunchedEffect(hub) {
             if(library.source.isNotBlank()) hub.sync(library.source,silent=true)
         }
+        LaunchedEffect(updates) { updates.check() }
         fun leave() {
             playing?.let { hub.returned(it) }
             playing = null
             player = null
         }
         fun handle(key: Key) {
+            if (updates.key(key)) return
             if (active!=null) player?.press(key) ?: run { if (key==Key.BACK) leave() }
             else hub.key(key,this)
         }
-        SideEffect { route = ::handle; allowRepeat = { active==null || player?.acceptsRepeat==true } }
+        SideEffect { route = ::handle; allowRepeat = { updates.state is UpdateUiState.Idle && (active==null || player?.acceptsRepeat==true) } }
         BackHandler { handle(Key.BACK) }
         DisposableEffect(active != null) {
             if(active!=null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -121,6 +126,7 @@ class MainActivity : ComponentActivity() {
                 }
                 else -> Shelf(hub)
             }
+            UpdateOverlay(updates)
         }
     }
 }
