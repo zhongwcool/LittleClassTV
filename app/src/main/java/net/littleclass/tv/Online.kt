@@ -7,7 +7,7 @@ import android.widget.EditText
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
-internal enum class Focus { NAV, ROWS, FILTERS, MARKET, DETAIL, REMOVE, SOURCES, REMOVE_SOURCE, HELP }
+internal enum class Focus { NAV, ROWS, FILTERS, MARKET, DETAIL, REMOVE, SOURCES, REMOVE_SOURCE }
 internal enum class Tab(val label: String) {
     HOME("我的课程"), MARKET("课程市场"), SOURCES("课程源"), HELP("遥控说明")
 }
@@ -22,10 +22,10 @@ internal class CourseHub(
     private val launch: (Lesson,List<Lesson>)->Unit, private val exit: ()->Unit
 ) {
     private val local = builtInCourse()
-    private var catalog by mutableStateOf(listOf(local))
+    private var catalog by mutableStateOf(emptyList<Course>())
     private var ids by mutableStateOf(emptyList<String>())
-    val rows by derivedStateOf { ids.mapNotNull(catalog.associateBy { it.id }::get) }
-    private val visible by derivedStateOf { catalog.filter { !it.offlineOnly || subscribed(it) } }
+    val rows by derivedStateOf { ids.mapNotNull(catalog.associateBy { it.id }::get) + local }
+    private val visible by derivedStateOf { catalog.filter { !it.offlineOnly || subscribed(it) } + local }
     val filters by derivedStateOf { listOf("全部") + visible.map { it.subject }.distinct().filter { it!="全部" } }
     var filter by mutableIntStateOf(0)
         private set
@@ -72,19 +72,17 @@ internal class CourseHub(
     private var playing = false
 
     init {
-        val offline = listOf(local) + library.offlineCourses()
-        load(offline,library.last)
-        if (rows.isEmpty()) focus = Focus.NAV
+        load(library.offlineCourses(),library.last)
     }
 
     private fun load(next: List<Course>, preferred: String?) {
         val staying = rows.getOrNull(row)?.id
-        val previous = catalog.associate { it.id to it.lessons.getOrNull(cursors[it.id] ?: -1)?.id }
-        val previousMarket = market.getOrNull(card)?.id
+        val previous = (catalog + local).associate { it.id to it.lessons.getOrNull(cursors[it.id] ?: -1)?.id }
+        val previousMarket = market.getOrNull(card)?.takeIf { browsing || it != local }?.id
         val subject = filters.getOrNull(filter)
         catalog = next
         ids = library.subscriptions(next)
-        for (course in next) {
+        for (course in next + local) {
             course.lessons.forEach { copies[it.id]=library.cached(it) }
             val wanted = previous[course.id] ?: library.selectedId(course)
             val pos = course.lessons.indexOfFirst { it.id==preferred }
@@ -96,7 +94,6 @@ internal class CourseHub(
         card = market.indexOfFirst { it.id==previousMarket }.coerceAtLeast(0)
         if (focus in listOf(Focus.REMOVE,Focus.DETAIL) && market.getOrNull(card)?.id!=previousMarket) focus=Focus.MARKET
         if (focus==Focus.DETAIL) action=action.coerceAtMost(actions(market[card]).lastIndex)
-        if (rows.isEmpty() && focus==Focus.ROWS) focus=Focus.NAV
     }
 
     fun index(c: Course) = cursors[c.id] ?: 0
@@ -147,7 +144,7 @@ internal class CourseHub(
                 unavailable.remove(site)
                 sources = library.sources
                 val groups = catalog.groupBy { it.source }
-                load(listOf(local) + sources.flatMap { if (it==site) courses else groups[it].orEmpty() },null)
+                load(sources.flatMap { if (it==site) courses else groups[it].orEmpty() },null)
                 if (adding) {
                     if (focus==Focus.SOURCES) {
                         sourceRow = sources.indexOf(site)
@@ -218,7 +215,7 @@ internal class CourseHub(
     private fun downloadRows(force: Course? = null) {
         saveJob?.cancel()
         val selected=rows.filterNot { course ->
-            course.offlineOnly || (course.id!=force?.id && course.source?.let { it in syncing || it in unavailable }==true)
+            course==local || course.offlineOnly || (course.id!=force?.id && course.source?.let { it in syncing || it in unavailable }==true)
         }.sortedBy { it.id != force?.id }
         artJob?.cancel()
         artJob=scope.launch { selected.forEach { library.saveArt(it) } }
@@ -283,7 +280,7 @@ internal class CourseHub(
         browsing=false
         tab=Tab.HOME
         if (c!=null) row=rows.indexOfFirst { it.id==c.id }.coerceAtLeast(0)
-        focus=if(rows.isEmpty()) Focus.NAV else Focus.ROWS
+        focus=Focus.ROWS
     }
     private fun showMarket() {
         browsing=true
@@ -294,10 +291,15 @@ internal class CourseHub(
     fun navigate(target: Tab) {
         tab=target
         when(target) {
-            Tab.HOME -> if(rows.isEmpty() && !browsing) showMarket() else showHome()
+            Tab.HOME -> showHome()
             Tab.MARKET -> showMarket()
             Tab.SOURCES -> { sourceRow=-1;sourceAction=0;focus=Focus.SOURCES }
-            Tab.HELP -> focus=Focus.HELP
+            Tab.HELP -> {
+                opening?.cancel()
+                status=""
+                select(local,0)
+                showHome(local)
+            }
         }
     }
     fun chooseFilter(i: Int) { filter=i;card=0;focus=Focus.FILTERS }
@@ -313,8 +315,9 @@ internal class CourseHub(
         if (launchNow) activate(c,i) else select(c,i)
     }
     fun actions(c: Course) = when {
+        c==local -> listOf("进入课程")
         !subscribed(c) -> listOf("订阅课程")
-        c==local || c.offlineOnly -> listOf("进入课程","取消订阅")
+        c.offlineOnly -> listOf("进入课程","取消订阅")
         else -> listOf("进入课程","取消订阅","更新课件")
     }
     private fun change(c: Course, add: Boolean) {
@@ -333,8 +336,9 @@ internal class CourseHub(
 
     fun doAction(i: Int) {
         val c=market[card]
+        if (i !in actions(c).indices) return
         when(i) {
-            0 -> if(!subscribed(c)) change(c,true) else showHome(c)
+            0 -> if(c==local || subscribed(c)) showHome(c) else change(c,true)
             1 -> {confirm=false;focus=Focus.REMOVE}
             2 -> downloadRows(c)
         }
@@ -353,7 +357,7 @@ internal class CourseHub(
         when(focus) {
             Focus.NAV -> when {
                 ok -> navigate(tab)
-                k==Key.DOWN -> if(browsing) focus=Focus.FILTERS else if(rows.isNotEmpty()) focus=Focus.ROWS else showMarket()
+                k==Key.DOWN -> focus=if(browsing) Focus.FILTERS else Focus.ROWS
                 k==Key.BACK -> if(browsing) showHome() else exit()
                 else -> tab=Tab.entries[(tab.ordinal+step).coerceIn(0,Tab.entries.lastIndex)]
             }
@@ -407,7 +411,6 @@ internal class CourseHub(
                 ok -> decideSource(confirm)
                 step!=0 -> confirm=step>0
             }
-            Focus.HELP -> if(ok || k==Key.BACK) focus=Focus.NAV
         }
     }
 }

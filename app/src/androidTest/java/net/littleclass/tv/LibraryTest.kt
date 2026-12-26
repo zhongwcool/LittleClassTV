@@ -15,6 +15,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
+internal fun Context.sampleLesson(index: Int = 0) =
+    Library(this).stream(builtInLessons()[index]).use { it.readBytes() }
+
 @RunWith(AndroidJUnit4::class)
 class LibraryTest {
     @Test fun downloadAndOfflineRetry() {
@@ -23,7 +26,7 @@ class LibraryTest {
             override fun getSharedPreferences(name:String,mode:Int)=
                 baseContext.getSharedPreferences("test-$name",Context.MODE_PRIVATE)
         }
-        val expected=testContext.assets.open("lessons/story2.html").use {it.readBytes()}
+        val expected=testContext.sampleLesson()
         var state="ready"
         val http=OkHttpClient.Builder().addInterceptor { chain ->
             val request=chain.request()
@@ -76,9 +79,9 @@ class LibraryTest {
                     {"code":"bbb","title":"数字启蒙","subject":"数学","lessons":[{"code":"one","title":"数一数"}]}]}""".toByteArray()
                 "/api/courses/aaa/lessons/one" -> {
                     downloads++
-                    context.assets.open("lessons/story2.html").use { it.readBytes() }
+                    context.sampleLesson()
                 }
-                "/api/courses/aaa/lessons/two" -> context.assets.open("lessons/story0.html").use { it.readBytes() }
+                "/api/courses/aaa/lessons/two" -> context.sampleLesson(1)
                 else -> error(request.url.encodedPath)
             }
             Response.Builder().request(request).code(200).protocol(Protocol.HTTP_1_1)
@@ -89,18 +92,24 @@ class LibraryTest {
         assertEquals("https://demo.invalid/images/one.webp",course.cover)
         val lesson=course.lessons.first()
         val hub=CourseHub(lib,this,{_,_->},{})
-        assertEquals(listOf("童话英语启蒙"),hub.rows.map { it.title })
+        val guide=builtInCourse()
+        val remote=guide.lessons.first()
+        lib.save(remote,4,6)
+        assertEquals(Bookmark(0,3),lib.bookmark(remote))
+        assertEquals(listOf(guide),hub.rows)
+        assertEquals(listOf("进入课程"),hub.actions(guide))
+        assertFalse(hub.subscribed(guide))
         hub.navigate(Tab.MARKET)
-        hub.chooseFilter(2)
+        hub.chooseFilter(hub.filters.indexOf(course.subject))
         assertEquals(listOf(course),hub.market)
         hub.detail(0)
         hub.doAction(0)
-        assertEquals(1,hub.row)
-        assertEquals(course,hub.rows.last())
-        hub.key(Key.RIGHT,context)
-        hub.key(Key.UP,context)
         assertEquals(0,hub.row)
+        assertEquals(listOf(course,guide),hub.rows)
+        hub.key(Key.RIGHT,context)
         hub.key(Key.DOWN,context)
+        assertEquals(1,hub.row)
+        hub.key(Key.UP,context)
         assertEquals(1,hub.index(course))
         lib.save(lesson,9,30)
         kotlinx.coroutines.withTimeout(12000) { while(!course.lessons.all(lib::cached)) kotlinx.coroutines.delay(40) }
@@ -118,17 +127,13 @@ class LibraryTest {
         assertEquals(2,again.rows.size)
         assertEquals(1,again.index(course))
         again.navigate(Tab.MARKET)
-        again.detail(1)
-        again.doAction(1)
-        again.decide(true)
-        assertEquals(1,restart().rows.size)
         again.detail(0)
         again.doAction(1)
         again.decide(true)
-        assertTrue(restart().rows.isEmpty())
-        again.detail(1)
+        assertEquals(listOf(guide),restart().rows)
+        again.detail(0)
         again.doAction(0)
-        assertEquals(1,restart().rows.size)
+        assertEquals(2,restart().rows.size)
         assertEquals(9,lib.bookmark(updated).index)
         offline=false
         lib.download(updated,false)
@@ -136,13 +141,13 @@ class LibraryTest {
         val second=lib.syncCourses("another.invalid").first()
         assertNotEquals(course.id,second.id)
         assertNotEquals(lesson.id,second.lessons.first().id)
-        assertEquals(listOf(course.id),restart().rows.map { it.id })
+        assertEquals(listOf(course.id,guide.id),restart().rows.map { it.id })
         assertTrue(restart().market.any { it.id==second.id })
         lib.syncCourses("demo.invalid")
-        assertEquals(listOf(course.id),restart().rows.map { it.id })
+        assertEquals(listOf(course.id,guide.id),restart().rows.map { it.id })
         removed=true
         lib.syncCourses("demo.invalid")
-        val retained=restart().rows.single()
+        val retained=restart().rows.first()
         assertTrue(retained.offlineOnly)
         assertEquals(lesson.id,retained.lessons.first().id)
         assertTrue(retained.lessons.all(lib::cached))
@@ -195,7 +200,7 @@ class LibraryTest {
             if(host=="bad.invalid" || (down && host=="first.invalid")) throw IOException("offline")
             val bytes=when(request.url.encodedPath) {
                 "/api/courses" -> """{"courses":[{"code":"same","title":"${if(down) "updated" else "same"}","lessons":[{"code":"one","title":"One"}]}]}""".toByteArray()
-                else -> ctx.assets.open("lessons/story0.html").use { it.readBytes() }
+                else -> ctx.sampleLesson()
             }
             Response.Builder().request(request).code(200).protocol(Protocol.HTTP_1_1)
                 .message("OK").body(bytes.toResponseBody()).build()
@@ -214,17 +219,32 @@ class LibraryTest {
         assertEquals("second.invalid:8443",b.sourceLabel)
         assertEquals("内置",builtInCourse().sourceLabel)
         assertNotEquals(a.id,b.id)
-        lib.saveSubscriptions(listOf(b.id,a.id))
+        val guide=builtInCourse()
+        // Upgrade from a device with the old default first, and an obsolete selection.
+        prefs.edit().putString("subscriptionOrder","""["builtin","${b.id}","${a.id}"]""")
+            .putString("last","story2").putString("focus.builtin","story1").commit()
         lib.save(a.lessons.first(),2,44)
         fun hub()=CourseHub(Library(ctx,http),this,{_,_->},{})
         val h=hub()
-        assertEquals(listOf(b,a),h.rows)
+        assertEquals(listOf(b,a,guide),h.rows)
+        assertEquals(0,h.row)
+        assertEquals(0,h.index(guide))
+        h.select(guide,1)
+        h.navigate(Tab.MARKET)
+        assertEquals(guide,h.market.last())
+        h.navigate(Tab.HELP)
+        assertFalse(h.browsing)
+        assertEquals(Tab.HOME,h.tab)
+        assertEquals(Focus.ROWS,h.focus)
+        assertEquals(h.rows.lastIndex,h.row)
+        assertEquals(0,h.index(guide))
         assertEquals(0,lib.bookmark(b.lessons.first()).index)
         down=true
         h.syncAll()
         kotlinx.coroutines.withTimeout(8000) { while(h.busy) kotlinx.coroutines.delay(30) }
         assertTrue(h.sourceStatus(first).contains("暂不可用"))
-        assertEquals(listOf("updated","same"),h.rows.map { it.title })
+        assertEquals(listOf("updated","same",guide.title),h.rows.map { it.title })
+        assertEquals(guide,h.rows[h.row])
         h.navigate(Tab.SOURCES)
         h.key(Key.DOWN,ctx)
         h.key(Key.RIGHT,ctx)
@@ -235,11 +255,11 @@ class LibraryTest {
         h.key(Key.RIGHT,ctx)
         h.key(Key.OK,ctx)
         assertEquals(listOf(second),Library(ctx,http).sources)
-        assertEquals(listOf(b.id),hub().rows.map { it.id })
+        assertEquals(listOf(b.id,guide.id),hub().rows.map { it.id })
         down=false
         h.addSource(first)
         kotlinx.coroutines.withTimeout(8000) { while(h.busy) kotlinx.coroutines.delay(30) }
-        assertEquals(listOf(b.id,a.id),hub().rows.map { it.id })
+        assertEquals(listOf(b.id,a.id,guide.id),hub().rows.map { it.id })
         assertEquals(2,lib.bookmark(a.lessons.first()).index)
         lib.removeSource(first)
         lib.removeSource(second)

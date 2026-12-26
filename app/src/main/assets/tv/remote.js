@@ -4,6 +4,7 @@ function bootTV(options) {
   const all = (query, root=document) => [...root.querySelectorAll(query)];
   const stage = id('stage');
   if (!stage || !id('next') || !id('count')) return false;
+  const guideHint = stage.querySelector('#guide-hint');
   const measure=()=>document.documentElement.style.setProperty('--television',innerHeight+'px');
   measure();
   window.addEventListener('resize',measure);
@@ -18,7 +19,7 @@ function bootTV(options) {
     return el;
   };
   const layer = name => {const node=make(document.body,'');node.id='tv-'+name;return node};
-  const panel=layer('panel'), line=layer('line'), pager=layer('pager');
+  const panel=layer('panel'), line=guideHint || layer('line'), pager=layer('pager');
   let mode='teach', highlights=[], pos=0, tool=0, cols=1, action='', title='', hint='';
   let timer, readTimer, memory={}, pointed;
   function read() {
@@ -42,6 +43,7 @@ function bootTV(options) {
     if(delay)timer=setTimeout(()=>line.replaceChildren(),delay);
   }
   function pageInfo() {
+    if(guideHint)return; // The guides keep the page counter and key hints on screen.
     const {index,count}=read();
     clearTimeout(readTimer);
     pager.textContent=id('chapter').textContent;
@@ -78,7 +80,7 @@ function bootTV(options) {
   }
   function interact() {
     const items=targets();
-    if(!items.length)return notify('本页可按 OK 重听，按 → 继续');
+    if(!items.length)return notify(guideHint?'按 OK 或 → 继续':'本页可按 OK 重听，按 → 继续');
     mode='pick';
     pager.replaceChildren();
     point(items.find(b=>b.matches('[data-answer],[data-spot],[data-add]')) || items[0]);
@@ -155,8 +157,8 @@ function bootTV(options) {
     course?.stop();
     const items=[
       {text:'课程目录',run:directory},
-      ...(!id('skip')?.hidden?[{text:'跳过本环节',run:()=>fire('skip')}]:[]),
-      {text:'授课设置',run:preferences},
+      ...(id('skip') && !id('skip').hidden?[{text:'跳过本环节',run:()=>fire('skip')}]:[]),
+      ...(!guideHint?[{text:'授课设置',run:preferences}]:[]),
       {text:'从头开始',run:()=>{ teach(); course?.seek(0);pageInfo() }},
       ...(options.prev?[{text:'上一课',run:()=>host('prev')}]:[]),
       ...(options.next?[{text:'下一课',run:()=>host('next')}]:[]),
@@ -245,7 +247,7 @@ function bootTV(options) {
       if(key==='RIGHT')id('next').click();
       if(key==='PLAY'||key==='OK') {
         const {index,count}=read();
-        if(key==='OK'&&(index===0||index===count-1))id('next').click();
+        if(guideHint || (key==='OK'&&(index===0||index===count-1)))id('next').click();
         else if(id('replay').disabled)notify('当前已静音，请在授课设置中调节课件音量');
         else id('replay').click();
       }
@@ -291,7 +293,7 @@ function bootTV(options) {
         if(mode==='teach')pageInfo();
       }).observe(id('count'),{childList:true,characterData:true,subtree:true});
       pageInfo();
-      notify('← →  翻页　　 OK  '+(read().index?'重听':'开始')+'　　 ↑  授课工具　　 ↓  互动',4000);
+      if(!guideHint)notify('← →  翻页　　 OK  '+(read().index?'重听':'开始')+'　　 ↑  授课工具　　 ↓  互动',4000);
     },50);
   }
   start();

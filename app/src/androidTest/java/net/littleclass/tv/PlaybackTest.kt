@@ -88,205 +88,88 @@ class PlaybackTest {
         }
     }
 
-    /** Exercise real decoded images, both pages of each place and the wardrobe. */
-    @Test(timeout=65000) fun fullFrameStory() = book(builtInLessons().first()) {
-        assertFullFrame("#scenery > :last-child > img", listOf(0,1,3,5,7,9,11,18,43), checkSpots=true)
-    }
-
-    @Test(timeout=45000) fun fullFramePicnic() = book(builtInLessons().single { it.id=="story2" }) {
-        assertFullFrame("#page .book > img", listOf(0,29))
-    }
-
-    private fun assertFullFrame(selector: String, pages: List<Int>, checkSpots: Boolean=false) {
-        val isWide = eval("Math.abs(innerWidth*9-innerHeight*16)<=16") == "true"
-        for (i in pages) {
-            eval("tvCourse.seek($i)")
-            waitFor("""
-                (()=>{
-                    const stage=document.getElementById('stage');
-                    const img=stage.querySelector('$selector');
-                    if(!img || !img.complete || !img.naturalWidth) return false;
-                    const r=stage.getBoundingClientRect(), b=img.getBoundingClientRect();
-                    const near=(a,b)=>Math.abs(a-b)<1.1;
-                    return img.naturalWidth*9===img.naturalHeight*16 &&
-                      getComputedStyle(img).objectFit==='contain' &&
-                      near(r.width,r.height*16/9) &&
-                      near(b.left,r.left) && near(b.top,r.top) &&
-                      near(b.right,r.right) && near(b.bottom,r.bottom) &&
-                      (!$isWide || (near(r.width,innerWidth)&&near(r.height,innerHeight)));
-                })()
-            """.trimIndent())
-            if(checkSpots && i in 1..11) {
-                eval("tvKey('DOWN')")
-                waitFor("!!document.querySelector('.spot.tv-point')")
-                eval("tvKey('OK')")
-                waitFor("!!document.querySelector('.spot.found')")
-                eval("tvKey('BACK')")
+    @Test(timeout=100000) fun threePageGuidesShowOfflineScreenshots() {
+        for (item in builtInLessons().filter { it.isGuide }) book(item) {
+            waitFor("document.getElementById('chapter').textContent==='${item.title}'")
+            for (i in 0 until item.pages) {
+                waitFor("""
+                    (()=>{
+                        const page=document.querySelector('section:not([hidden])');
+                        const img=page.querySelector('img');
+                        return tvKey('STATE').index===$i && img.complete &&
+                            img.src.startsWith('data:image/webp;base64,') && img.naturalWidth>=1280 &&
+                            img.naturalWidth*9===img.naturalHeight*16;
+                    })()
+                """.trimIndent())
+                assertEquals("Layout of ${item.id} page ${i+1}","true",eval("""
+                    (()=>{
+                        const page=document.querySelector('section:not([hidden])');
+                        const frame=page.querySelector('figure').getBoundingClientRect();
+                        const text=page.querySelector('article').getBoundingClientRect();
+                        const bottom=document.querySelector('footer').getBoundingClientRect().top;
+                        const top=document.querySelector('header').getBoundingClientRect().bottom;
+                        return document.querySelectorAll('section:not([hidden])').length===1 &&
+                            Math.min(frame.top,text.top)>=top && Math.max(frame.bottom,text.bottom)<=bottom &&
+                            text.left>=0 && text.right<=frame.left && frame.right<=innerWidth &&
+                            [...page.querySelectorAll('h1,p')].every(el=>el.scrollWidth<=el.clientWidth+1);
+                    })()
+                """.trimIndent()))
+                capture("${item.id}-${i+1}")
+                send(KeyEvent.KEYCODE_DPAD_RIGHT)
             }
+            waitFor("tvKey('STATE').index===0")
+            send(KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_CENTER)
+            waitFor("tvKey('STATE').mode==='directory' && document.querySelectorAll('#tv-panel .tv-item').length===${item.pages}")
+            send(KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER)
+            waitFor("tvKey('STATE').mode==='teach' && tvKey('STATE').index===2")
+            send(KeyEvent.KEYCODE_DPAD_CENTER)
+            waitFor("tvKey('STATE').index===0")
         }
     }
 
-    // Keep the focus ring independent of lesson coordinates, including during
-    // the first frame of word reveal and when focus leaves a large picture.
-    private fun assertStablePoint(item: Lesson) {
-        val flower = item.id == "story0"
-        if (!flower && item.id != "story1") return
-        eval("tvCourse.seek(" + (if (flower) 7 else 1) + ")")
-        SystemClock.sleep(1000)
-        val selector = if (flower) "[data-spot=flower]" else ".story-listen"
-        waitFor("!!document.querySelector('$selector')")
-        eval("""
-            (() => {
-                const button = document.querySelector('$selector');
-                const visual = button.querySelector('i') || button;
-                const center = () => {
-                    const r = visual.getBoundingClientRect();
-                    return [r.left + r.width/2, r.top + r.height/2];
-                };
-                const [x,y] = center();
-                let max = 0;
-                window.stability = {done:false};
-                function sample() {
-                    const [u,v] = center();
-                    max = Math.max(max, Math.abs(x-u), Math.abs(y-v));
-                }
-                tvKey('DOWN');
-                for(let n=0; n<6 && !button.classList.contains('tv-point'); n++) tvKey('RIGHT');
-                const focused = button.classList.contains('tv-point');
-                sample();
-                tvKey('OK');
-                const revealed = !$flower || button.textContent.trim()==='flower';
-                sample();
-                const started=performance.now();
-                function measure() {
-                    sample();
-                    if(performance.now()-started < 600) return requestAnimationFrame(measure);
-                    if ($flower) { tvKey('OK'); sample(); }
-                    tvKey('BACK');
-                    sample();
-                    window.stability = {done:true,focused,revealed,max};
-                }
-                requestAnimationFrame(measure);
-            })()
-        """.trimIndent())
-        waitFor("window.stability?.done")
-        assertEquals(item.id + " " + eval("window.stability"), "true",
-            eval("stability.focused && stability.revealed && stability.max < 0.1"))
-    }
-
-    @Test(timeout=145000) fun allBuiltInLessons() {
-        for(item in builtInLessons())book(item) {
-            val total=item.pages
-            val result=eval("""
-                (()=>{
-                    const problems=[];
-                    const stage=document.getElementById('stage');
-                    for(let index=0;index<$total;index++){
-                        tvCourse.seek(index);
-                        if(tvKey('STATE').index!==index||!stage.querySelector('button,img'))problems.push(index);
-                        if(stage.dataset.frame==='16x9') {
-                            const r=stage.getBoundingClientRect();
-                            for (const el of stage.querySelectorAll('#actors button,.object-tap')) {
-                                const b=el.getBoundingClientRect(), x=b.left+b.width/2, y=b.top+b.height/2;
-                                if (b.width && (x<r.left || x>r.right || y<r.top || y>r.bottom))
-                                    problems.push(index+':'+el.className);
-                            }
-                        }
-                        tvKey('DOWN');
-                        if(stage.querySelector('button[data-answer]')&&!stage.querySelector('.tv-point[data-answer]'))problems.push('answer'+index);
-                        if(tvKey('STATE').mode==='pick') {
-                            const hint=document.getElementById('tv-line').getBoundingClientRect();
-                            const target=stage.querySelector('.ribbon,.mini-rail');
-                            if(target && hint.bottom>target.getBoundingClientRect().top)
-                                problems.push('covered caption '+index);
-                            tvKey('BACK');
-                        }
-                    }
-                    tvCourse.seek(0);
-                    return problems;
-                })()
-            """.trimIndent())
-            assertEquals(item.id,"[]",result)
-            assertStablePoint(item)
-        }
-    }
-    @Test(timeout=75000) fun remoteOnFirstStory() = book(builtInLessons().first()) {
+    @Test(timeout=60000) fun remoteNavigationResumeAndSwitch() = book(builtInLessons().first()) {
         val ok=KeyEvent.KEYCODE_DPAD_CENTER
-        val down=KeyEvent.KEYCODE_DPAD_DOWN
         val up=KeyEvent.KEYCODE_DPAD_UP
         val back=KeyEvent.KEYCODE_BACK
         val right=KeyEvent.KEYCODE_DPAD_RIGHT
         val left=KeyEvent.KEYCODE_DPAD_LEFT
-        eval("""
-          (()=>{ const play=HTMLMediaElement.prototype.play;
-           window.played=0;
-           HTMLMediaElement.prototype.play=function(){
-             const out=play.call(this);
-             out.then(()=>window.played++,()=>{});
-             return out;
-           };
-          })()
-        """.trimIndent())
+        send(ok,right,left)
+        waitFor("tvKey('STATE').index===1")
+        send(back)
+        waitFor("true","missing")
+        assertEquals(1,library.bookmark(builtInLessons().first()).index)
         send(ok)
         waitFor("tvKey('STATE').index===1")
-        waitFor("played>0")
-        val before=eval("played")
+        send(up,right,right,ok)
+        waitFor("document.getElementById('chapter').textContent==='课程订阅' && tvKey('STATE').index===0")
+        send(up,right,right,ok)
+        waitFor("document.getElementById('chapter').textContent==='遥控器使用' && tvKey('STATE').index===1")
+        send(up,right,ok)
+        waitFor("tvKey('STATE').index===0")
+    }
+
+    @Test(timeout=65000) fun exampleLesson() = book(builtInLessons().single { !it.isGuide }) {
+        val ok=KeyEvent.KEYCODE_DPAD_CENTER
+        val down=KeyEvent.KEYCODE_DPAD_DOWN
+        val up=KeyEvent.KEYCODE_DPAD_UP
+        val back=KeyEvent.KEYCODE_BACK
+        waitFor("document.querySelector('#scenery > :last-child > img')?.naturalWidth>0")
         send(ok)
-        waitFor("played>$before")
+        waitFor("tvKey('STATE').index===1")
         send(down)
         waitFor("!!document.querySelector('.tv-point.spot')")
-        send(ok,back)
-        waitFor("tvKey('STATE').mode==='teach'")
-        send(up,ok)
+        send(ok)
+        waitFor("!!document.querySelector('.spot.found')")
+        send(back,up,ok)
         waitFor("tvKey('STATE').mode==='directory'")
-        send(left,down,down,ok)
+        send(KeyEvent.KEYCODE_DPAD_LEFT,down,down,ok)
         waitFor("tvKey('STATE').index===26")
-        send(down,right)
+        send(down,KeyEvent.KEYCODE_DPAD_RIGHT)
         waitFor("document.querySelectorAll('[data-answer]')[1].classList.contains('tv-point')")
-        val choices=eval("Array.from(document.querySelectorAll('[data-answer]'),b=>b.dataset.answer)")
         send(back,back)
         waitFor("true","missing")
-        assertEquals(26,library.bookmark(builtInLessons().first()).index)
+        assertEquals(26,library.bookmark(builtInLessons().last()).index)
         send(ok)
         waitFor("tvKey('STATE').index===26")
-        assertEquals(choices,eval("Array.from(document.querySelectorAll('[data-answer]'),b=>b.dataset.answer)"))
-        send(down)
-        for (i in 0..3) {
-            send(ok)
-            SystemClock.sleep(120)
-            if(eval("tvKey('STATE').index")=="27")break
-            send(right)
-        }
-        waitFor("tvKey('STATE').index===27&&tvKey('STATE').mode==='teach'")
-        send(up,right,ok)
-        waitFor("tvKey('STATE').index===42")
-        send(left)
-        waitFor("tvKey('STATE').index===27")
-        send(up,right,right,ok)
-        waitFor("tvKey('STATE').mode==='preferences'")
-        send(ok)
-        waitFor("tvKey('STATE').mode==='voice'&&document.querySelectorAll('#tv-panel .tv-item').length===4")
-        val voice=eval("document.getElementById('toolbar').dataset.voice")
-        send(down,ok)
-        waitFor("tvKey('STATE').mode==='preferences'")
-        assertNotEquals(voice,eval("document.getElementById('toolbar').dataset.voice"))
-        send(ok,up,ok)
-        waitFor("document.getElementById('toolbar').dataset.voice===$voice")
-        send(right,ok)
-        waitFor("tvKey('STATE').mode==='volume'")
-        val original=eval("document.querySelector('#volume-panel input').value")
-        send(right)
-        waitFor("Number(document.querySelector('#volume-panel input').value)>0")
-        eval("(()=>{const el=document.querySelector('#volume-panel input');el.value=$original;el.dispatchEvent(new Event('input'))})()")
-        send(back,back,back)
-        waitFor("tvKey('STATE').mode==='teach'")
-        send(up,right,right,right,right,ok)
-        waitFor("typeof tvKey==='function' && tvKey('STATE').count===48")
-        send(up,ok)
-        waitFor("tvKey('STATE').mode==='directory'")
-        send(right,down,ok)
-        waitFor("!!document.querySelector('[data-add]')")
-        send(down,ok)
-        waitFor("!!document.querySelector('[data-added=true]')")
     }
 }

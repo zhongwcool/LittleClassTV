@@ -4,7 +4,7 @@
 
 ## 本机订阅
 
-应用显示名为“小小课堂”。项目目录和 Gradle 工程均为 LittleClassTV。Debug 和 Release 沿用同一个应用 ID `net.littleclass.tv` 和紫色图标。内置三课归入默认订阅《童话英语启蒙》。
+应用显示名为“小小课堂”。项目目录和 Gradle 工程均为 LittleClassTV。Debug 和 Release 沿用同一个应用 ID `net.littleclass.tv` 和紫色图标。《使用指南》随应用安装，始终排在所有订阅课程之后。没有订阅时，首页只显示《使用指南》。
 
 应用 ID 已变更。Android 会将新旧版本作为两个独立应用安装，旧版的本地订阅、下载和进度不会自动转移。请在需要保留这些数据时保留旧版。
 
@@ -12,17 +12,15 @@
 
 ## 内置课件
 
-《小兔皮普的四季野餐》30 页均使用 16∶9 画布。封面与结束页共用补绘后的全幅插画，四季点读卡片保持原有比例。
+从顶部菜单选择「遥控说明」，会回到「我的课程」并选中《使用指南》的第一课。左右切换课件，按 OK 打开。三个课件随应用安装，均可离线使用。
 
-只维护三期童话课件。
+1. 《遥控器使用》用 3 张实际界面截图演示如何打开示例课、翻页、重听和点读。
+2. 《课程订阅》用 3 张实际界面截图演示如何进入课程市场、选课和确认订阅。
+3. 《示例课 · 小小英语探险家》是完整的 44 页互动课件，包含原有插画和英语朗读。请妥善保管含该课件的安装包和源码。
 
-遥控器焦点使用描边。图片整块可点读时，选中状态会高亮图内的喇叭。单词气泡与星星共用中心坐标，点读时通过亮度变化提示播放。电视适配层也对旧模板中的位置动画做了兼容。
+图解中按 OK 或 → 前进，← 后退，返回键回到选课页。按 ↑ 可以打开目录或切换课件。升级后旧版 6 页图解从第一页重新开始，示例课和订阅课件各自保留进度。
 
-童话版第一课采用 16∶9 全幅插画，重设了六处地点的星星、点读区和环境动画。另外两期保留原画幅。详见 [课件制作说明](tools/制作说明.md)。
-
-## 直接上课
-
-安装后选择屏幕下方的课件卡片，按 OK 打开。内置三期，共 122 页，插画与四套英语朗读都在安装包内。请将 APK 和源码作为含私人课件的文件保管。
+## 示例课与订阅课件的遥控操作
 
 | 按键 | 正常授课 | 互动及菜单 |
 | --- | --- | --- |
@@ -35,7 +33,7 @@
 
 只需反复按 → 即可讲完整节课。长按翻页键时只前进一步。听音题按 ↓ 可选择答案，按 → 可直接揭晓。按 ↑ 可以打开目录，跳过剩余题目，选择发音、音量、转场、练习题数，或切换已下载的相邻课件。
 
-同一台电视按课件记住页码，结束页下次从封面开始。内置课程共用音量和发音。电视端保留了原课件音量映射，支持增强时 50% 对应原声，100% 对应两倍增益。不同网站课件单独保存设置。断网时，可从内置课程和已缓存的站点列表进入课件。
+同一台电视按课件记住页码，结束页下次从封面开始。电视端保留了原课件音量映射，支持增强时 50% 对应原声，100% 对应两倍增益。不同网站课件单独保存设置。断网时，可从内置课程和已缓存的站点列表进入课件。
 
 ## 管理课程源
 
@@ -60,10 +58,10 @@
 
 ## 开发与验证
 
-- 在 Android Studio 打开项目根目录，使用自带的 JBR，安装 SDK 37 后运行 app。最低 Android API 为 25，建议配合近期版本的系统 WebView。旧电视是否支持课件使用的 CSS 容器单位和 Web Audio，需要实机测试。
+- 在 Android Studio 打开项目根目录，使用自带的 JBR，安装 SDK 37.2 后运行 app。最低 Android API 为 25，建议配合近期版本的系统 WebView。旧电视是否支持课件使用的 CSS 容器单位和 Web Audio，需要实机测试。
 - 应用有 `github` 和 `play` 两个发行变体。GitHub 版会在启动时读取本仓库最新 Release，按 `versionName` 比较版本；发现更新后提示下载 `LittleClassTV-` 开头的 APK 并安装。Play 版不含自更新，也不申请安装未知应用权限。
 - Windows 构建命令为 `.\gradlew.bat :app:assembleGithubDebug`。安装文件位于 `app/build/outputs/apk/github/debug/app-github-debug.apk`。调试版供内部体验。正式分发可在仓库 Secrets 中配置 `KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；未配置时 Release 包会使用调试签名，便于安装验证。
 - 推送 `v*` tag 后，GitHub Actions 会按 tag 写入 `versionName` 和 `versionCode`（例如 `v2.0.1` 对应 `2.0.1` / `20001`），编译 GitHub Release APK 与 Play AAB，并发布到本仓库 Release：`LittleClassTV-vX.Y.Z.apk`、`LittleClassTV-vX.Y.Z.aab`。本地也可运行 `.\gradlew.bat :app:assembleGithubRelease :app:bundlePlayRelease -PVERSION_NAME=2.0.0 -PVERSION_CODE=20000`。
-- 单元测试运行 `.\gradlew.bat :app:testGithubDebugUnitTest`。在专用模拟器上运行 `.\gradlew.bat -PisolatedTvTests :app:connectedGithubDebugAndroidTest` 验证三期课件与遥控器操作。该参数为测试包使用独立应用 ID，保留课堂进度，并跳过启动时的版本检查。也可用相同参数运行 `:app:assembleGithubDebug :app:assembleGithubDebugAndroidTest`，在独立测试设备安装两份测试 APK 后执行 `adb shell am instrument -w net.littleclass.tv.verification.test/androidx.test.runner.AndroidJUnitRunner`。
-- `app/src/main/assets/lessons` 仅存放 `story0.html`、`story1.html` 和 `story2.html`。单元测试会核对目录内文件与课程列表完全一致。图片资源在 `res/drawable-nodpi`。原有网页工程、播放器目录及 AceShareTV 均无需修改。
+- 单元测试运行 `.\gradlew.bat :app:testGithubDebugUnitTest`。在专用模拟器上运行 `.\gradlew.bat -PisolatedTvTests :app:connectedGithubDebugAndroidTest` 验证截图指南、示例课、订阅排序与遥控器操作。该参数为测试包使用独立应用 ID，保留课堂进度，并跳过启动时的版本检查。也可用相同参数运行 `:app:assembleGithubDebug :app:assembleGithubDebugAndroidTest`，在独立测试设备安装两份测试 APK 后执行 `adb shell am instrument -w net.littleclass.tv.verification.test/androidx.test.runner.AndroidJUnitRunner`。
+- `app/src/main/assets/lessons` 包含两份图解 `remote.html`、`subscription.html` 和独立示例课 `story0.html`。图解加载时使用 `assets/tv/guide.html` 模板并嵌入 `assets/guide` 中的 WebP 截图。截图取自 Android TV 模拟器实际运行界面，箭头和局部放大由 CSS 控制。更换截图后请核对箭头指向。
 - `LessonView.kt` 在加载时适配当前模板，`assets/tv/remote.js` 与 `remote.css` 处理电视操作。若未来更换课件生成器，请保留播放器接口和关键控件，并运行仪器测试验证目录、重听、互动、恢复页码及 CSS 布局。

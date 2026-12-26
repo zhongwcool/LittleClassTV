@@ -2,6 +2,7 @@ package net.littleclass.tv
 
 import android.content.Context
 import android.util.AtomicFile
+import android.util.Base64
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -23,7 +24,8 @@ import java.util.concurrent.TimeUnit
 data class Lesson(
     val id: String, val title: String, val english: String, val topic: String,
     val pages: Int, val artwork: Int, val thumbnail: Int, val url: String? = null,
-    val cover: String? = null, val hero: String? = null, val revision: Int = 0
+    val cover: String? = null, val hero: String? = null, val revision: Int = 0,
+    val isGuide: Boolean = false
 )
 
 data class Course(
@@ -34,8 +36,10 @@ data class Course(
     val sourceLabel get() = source?.removePrefix("https://") ?: "内置"
 }
 
-fun builtInCourse() = Course("builtin", "童话英语启蒙", "英语", "",
-    "跟着小狐狸、麦克斯和小兔皮普探索地点、衣物、蔬菜与四季，练习用英语表达喜好。",
+private const val BUILT_IN_ID = "builtin"
+
+fun builtInCourse() = Course(BUILT_IN_ID, "使用指南", "入门", "",
+    "看图学选课和订阅，再跟小狐狸试试点读和答题。",
     null, builtInLessons())
 
 data class Bookmark(val index: Int, val count: Int) {
@@ -44,12 +48,12 @@ data class Bookmark(val index: Int, val count: Int) {
 }
 
 fun builtInLessons() = listOf(
-    Lesson("story0", "小小英语探险家", "Foxy’s Big Trip", "地点与衣物   ·   I like … best.",
-        44, R.drawable.story0, R.drawable.scene0),
-    Lesson("story1", "麦克斯的假日", "Max Goes on Holiday", "蔬菜与圣诞节   ·   Max 的假日故事",
-        48, R.drawable.story1, R.drawable.scene1),
-    Lesson("story2", "小兔皮普的四季野餐", "Pip’s Picnic", "四季与喜好   ·   I like / I don’t like",
-        30, R.drawable.story2, R.drawable.scene2)
+    Lesson("remote", "遥控器使用", "", "选课   ·   翻页   ·   点读",
+        3, R.drawable.guide_remote, R.drawable.guide_remote, isGuide = true),
+    Lesson("subscription", "课程订阅", "", "进入课程市场   ·   选课   ·   确认订阅",
+        3, R.drawable.guide_subscription, R.drawable.guide_subscription, isGuide = true),
+    Lesson("story0", "示例课 · 小小英语探险家", "Foxy’s Big Trip", "地点与衣物   ·   I like … best.",
+        44, R.drawable.story0, R.drawable.scene0)
 )
 
 internal const val DEFAULT_SOURCE = "https://47.100.194.111"
@@ -98,10 +102,13 @@ class Library(private val context: Context, private val transport: OkHttpClient?
     fun removeSource(site: String) = saveSources(sources - site)
 
     var last: String
-        get() = prefs.getString("last","story0").orEmpty()
+        get() = prefs.getString("last",null).orEmpty()
         set(value) { prefs.edit().putString("last",value).apply() }
 
     fun bookmark(lesson: Lesson): Bookmark {
+        // The earlier six-page guides have different steps at the same page numbers.
+        if (lesson.isGuide && prefs.getInt(lesson.id+".count",lesson.pages) != lesson.pages)
+            return Bookmark(0,lesson.pages)
         val count = if(lesson.pages>0 && !needsDownload(lesson)) lesson.pages
             else prefs.getInt(lesson.id+".count",lesson.pages)
         return Bookmark(prefs.getInt(lesson.id,0).coerceIn(0,(count-1).coerceAtLeast(0)),count)
@@ -110,21 +117,21 @@ class Library(private val context: Context, private val transport: OkHttpClient?
     // Remote IDs already include the origin. Keep one subscription order, including
     // IDs hidden by source removal, so re-adding a source restores its courses.
     fun subscriptions(catalog: List<Course>): List<String> {
-        storedList("subscriptionOrder")?.let { return it }
+        // The guide is always available, even if the previous built-in was unsubscribed.
+        storedList("subscriptionOrder")?.let { return it - BUILT_IN_ID }
         val active = prefs.getString("site", "").orEmpty()
         val previous = storedList("subscriptions." + uniqueKey(active))
         val initial = previous ?: catalog.filter { c ->
-            c.id=="builtin" || c.lessons.any { cached(it) || it.id==last }
+            c.lessons.any { cached(it) || it.id==last }
         }.map { it.id }
-        // Older versions saved separate subscriptions per origin. Only the last
-        // active origin determines whether the single built-in course is shown.
+        // Older versions saved separate subscriptions per origin.
         val others = prefs.all.keys.filter { it.startsWith("subscriptions.") }
-            .flatMap { storedList(it).orEmpty() }.filterNot { it=="builtin" }
-        return (initial + others).distinct().also { saveSubscriptions(it) }
+            .flatMap { storedList(it).orEmpty() }
+        return ((initial + others).distinct() - BUILT_IN_ID).also { saveSubscriptions(it) }
     }
 
     fun saveSubscriptions(ids: List<String>) {
-        prefs.edit().putString("subscriptionOrder", JSONArray(ids.distinct()).toString()).apply()
+        prefs.edit().putString("subscriptionOrder", JSONArray(ids.distinct() - BUILT_IN_ID).toString()).apply()
     }
 
     fun selectedId(course: Course) = prefs.getString("focus."+course.id,null)
@@ -139,9 +146,20 @@ class Library(private val context: Context, private val transport: OkHttpClient?
 
     private fun local(id: String) = File(context.filesDir,"$id.html")
     fun cached(lesson: Lesson) = lesson.url == null || local(lesson.id).isFile
-    fun stream(lesson: Lesson): InputStream =
-        if (lesson.url == null) context.assets.open("lessons/${lesson.id}.html")
-        else AtomicFile(local(lesson.id)).openRead()
+    fun stream(lesson: Lesson): InputStream {
+        if (lesson.url != null) return AtomicFile(local(lesson.id)).openRead()
+        val content = context.assets.open("lessons/${lesson.id}.html")
+        if (!lesson.isGuide) return content
+        // Inline only the packaged guides' screenshots so WebView still blocks all subrequests.
+        val pages = content.bufferedReader().use { it.readText() }
+            .replace(Regex("""guide/[a-z-]+\.webp""")) { match ->
+                val bytes = context.assets.open(match.value).use { it.readBytes() }
+                "data:image/webp;base64," + Base64.encodeToString(bytes,Base64.NO_WRAP)
+            }
+        return context.assets.open("tv/guide.html").bufferedReader().use { it.readText() }
+            .replace("<!--title-->",lesson.title)
+            .replace("<!--pages-->",pages).byteInputStream()
+    }
 
     private fun request(url: String, limit: Int): ByteArray {
         return client.newCall(Request.Builder().url(url).build()).execute().use { response ->

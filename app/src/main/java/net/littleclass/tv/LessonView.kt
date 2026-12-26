@@ -93,7 +93,7 @@ class LessonView(context:Context) : WebView(context) {
         doOnLayout { if(!disposed)loadUrl(url) }
     }
 
-    // All three templates expose show() inside their own lexical lesson scope.
+    // Story templates expose show() inside their own lexical lesson scope.
     // Only a local in-memory copy is adapted. Stored HTML is never overwritten.
     internal fun adapt(html:String, resume:Boolean, css:String):String {
         val marker="window.lessonPlayerReady.then(LessonPlayer=>{"

@@ -26,14 +26,25 @@ class RulesTest {
 
     @Test fun builtInCatalogMatchesAssets() {
         val books = builtInLessons()
-        assertEquals(listOf("story0", "story1", "story2"), books.map { it.id })
-        assertEquals(122, books.sumOf { it.pages })
+        assertEquals(listOf("遥控器使用", "课程订阅"), books.filter { it.isGuide }.map { it.title })
+        assertEquals("story0", books.last().id)
+        assertEquals(44, books.single { !it.isGuide }.pages)
+        assertEquals(books, builtInCourse().lessons)
         val folder = java.io.File("src/main/assets/lessons")
+        val template = folder.resolve("../tv/guide.html").readText()
         assertEquals(books.map { it.id + ".html" }.toSet(), folder.list()?.toSet())
         for(lesson in books) {
-            val html=folder.resolve(lesson.id + ".html").readText()
+            val content=folder.resolve(lesson.id + ".html").readText()
+            val html=if (lesson.isGuide) template.replace("<!--pages-->",content) else content
             assertTrue(lesson.id,isPlayerDocument(html))
-            assertTrue(lesson.id,html.contains("window.lessonPlayerReady.then(LessonPlayer=>{"))
+            assertNull(lesson.url)
+            if (lesson.isGuide) {
+                assertTrue(lesson.pages in 1..3)
+                assertEquals(lesson.pages,Regex("<section\\b").findAll(html).count())
+                val shots=Regex("""guide/[a-z-]+\.webp""").findAll(html).map { it.value }.toSet()
+                assertEquals(lesson.pages,shots.size)
+                shots.forEach { assertTrue(it,folder.parentFile.resolve(it).isFile) }
+            }
         }
     }
 }

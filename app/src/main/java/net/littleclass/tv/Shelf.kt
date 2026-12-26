@@ -124,19 +124,7 @@ private fun Navigation(h: CourseHub) {
 
 @Composable
 private fun Home(h: CourseHub) {
-    val c=h.rows.getOrNull(h.row)
-    if (c==null) {
-        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.brand),null,Modifier.size(70.dp))
-            Spacer(Modifier.height(18.dp))
-            Label("还没有订阅课程",25,heavy=true)
-            Spacer(Modifier.height(8.dp))
-            Label("在课程市场挑选喜欢的课程，订阅会保存在这台电视上",15,Mint)
-            Spacer(Modifier.height(20.dp))
-            Choice("去课程市场",h.tab==Tab.HOME) { h.navigate(Tab.MARKET) }
-        }
-        return
-    }
+    val c=h.rows[h.row]
     val lesson=c.lessons[h.index(c)]
     val mark=h.library.bookmark(lesson)
     Crossfade(lesson, animationSpec=tween(240),label="scene") { item ->
@@ -259,7 +247,12 @@ private fun Market(h: CourseHub) {
                     Art(h.library,c.cover,c.lessons.first().artwork,c.title)
                     Box(Modifier.fillMaxSize().background(Dim))
                     Box(Modifier.align(Alignment.TopEnd).padding(10.dp)) { SourceTag(c) }
-                    Tag(if(c.offlineOnly) "仅本机" else if(h.subscribed(c)) "✓ 已订阅" else "查看课程",h.subscribed(c))
+                    Tag(when {
+                        c.source==null -> "可离线播放"
+                        c.offlineOnly -> "仅本机"
+                        h.subscribed(c) -> "✓ 已订阅"
+                        else -> "查看课程"
+                    },h.subscribed(c))
                     Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
                         Label(c.title,17,Color.White,true)
                         Label(listOf(c.subject,c.stage,"${c.lessons.size} 课").filter { it.isNotBlank() }
@@ -300,7 +293,7 @@ private fun CourseDetails(h: CourseHub) {
         }
         if(c.lessons.size>5) Label("还有 ${c.lessons.size-5} 课，订阅后可浏览全部",12,Mint)
         Spacer(Modifier.height(18.dp))
-        Label("订阅保存在本机，课件将自动下载供离线使用",12,Mint)
+        Label(if(c.source==null) "随应用安装，可直接离线使用" else "订阅保存在本机，课件将自动下载供离线使用",12,Mint)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.background(Ghost,Pill).padding(4.dp)) {
             h.actions(c).forEachIndexed { i,title -> Choice(title,h.action==i) { h.doAction(i) } }
@@ -357,7 +350,6 @@ private fun SourceManager(h: CourseHub) {
 
 @Composable
 internal fun Shelf(h: CourseHub) {
-    val context=LocalContext.current
     Box(Modifier.fillMaxSize()) {
         if(h.browsing) Market(h) else Home(h)
         Navigation(h)
@@ -374,8 +366,7 @@ internal fun Shelf(h: CourseHub) {
                 h.busy -> "正在刷新课程…"
                 h.saving.isNotBlank() -> h.saving
                 h.browsing -> "本机订阅 · 无需登录"
-                h.rows.isNotEmpty() -> "${h.row+1} / ${h.rows.size} 门课程"
-                else -> ""
+                else -> "${h.row+1} / ${h.rows.size} 门课程"
             },12,Mint,modifier=Modifier.widthIn(max=320.dp))
         }
         if(h.focus==Focus.DETAIL) CourseDetails(h)
@@ -403,37 +394,7 @@ internal fun Shelf(h: CourseHub) {
                 Choice("确认移除",h.confirm) { h.decideSource(true) }
             }
         }
-        if(h.focus==Focus.HELP) Help { h.key(Key.BACK,context) }
         if(h.status.isNotEmpty()) Label(h.status,14,Ink,true,Modifier.align(Alignment.BottomCenter)
             .padding(bottom=53.dp).widthIn(max=750.dp).background(Milk,Pill).padding(horizontal=20.dp,vertical=9.dp))
-    }
-}
-
-@Composable
-fun Help(close:()->Unit) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(.65f)).clickable {close()},contentAlignment=Alignment.Center) {
-        Column(Modifier.width(555.dp).background(Milk,RoundedCornerShape(23.dp)).padding(30.dp)) {
-            Label("遥控器怎么用？",25,Ink,true)
-            Spacer(Modifier.height(15.dp))
-            listOf("首页" to "上下切换课程，左右选课件，返回键进入顶部菜单",
-                "市场" to "按 OK 查看课程并订阅，订阅和进度保存在本机",
-                "课程源" to "可添加多个 HTTPS 地址，也可单独刷新或移除",
-                "←    →" to "上一步、下一步，一直按右键也能完成授课",
-                "OK" to "封面开始上课，课堂中重听当前内容",
-                "↑" to "展开授课工具，可跳过环节、换课或调整设置",
-                "↓" to "进入互动，用方向键选图片，按 OK 点读或答题",
-                "返回" to "先退出互动或菜单，再返回选课页，自动记住进度",
-                "音量 ±" to "调节电视音量，课件音量可在授课工具中单独设置"
-            ).forEach { (k,v) ->
-                Row(Modifier.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.width(75.dp)) { Label(k,16,Color(0xff087264),true) }
-                    Label(v,14,Ink)
-                }
-            }
-            Spacer(Modifier.height(17.dp))
-            Box(Modifier.align(Alignment.CenterHorizontally).background(Gold,Pill).padding(horizontal=22.dp,vertical=8.dp)) {
-                Label("OK    知道了",15,Ink,true)
-            }
-        }
     }
 }
