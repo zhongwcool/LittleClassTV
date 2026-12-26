@@ -7,6 +7,13 @@ import android.widget.EditText
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
+internal const val LESSONS_PER_ROW = 3
+
+internal fun lessonRowStart(anchor: Int, selected: Int, count: Int): Int {
+    val lastStart = (count - LESSONS_PER_ROW).coerceAtLeast(0)
+    return anchor.coerceIn((selected - LESSONS_PER_ROW + 1).coerceAtLeast(0), minOf(selected, lastStart))
+}
+
 internal enum class Focus { NAV, ROWS, FILTERS, MARKET, DETAIL, REMOVE, SOURCES, REMOVE_SOURCE }
 internal enum class Tab(val label: String) {
     HOME("我的课程"), MARKET("课程市场"), SOURCES("课程源"), HELP("遥控说明")
@@ -19,7 +26,7 @@ internal enum class SourceCommand(val label: String) {
 @Stable
 internal class CourseHub(
     val library: Library, private val scope: CoroutineScope,
-    private val launch: (Lesson,List<Lesson>)->Unit, private val exit: ()->Unit
+    private val launch: (Lesson,Course)->Unit, private val exit: ()->Unit
 ) {
     private val local = builtInCourse()
     private var catalog by mutableStateOf(emptyList<Course>())
@@ -65,6 +72,7 @@ internal class CourseHub(
         private set
     private val copies = mutableStateMapOf<String,Boolean>()
     private val cursors = mutableStateMapOf<String,Int>()
+    private val anchors = mutableStateMapOf<String,Int>()
     private var saveJob: Job? = null
     private var notice: Job? = null
     private var opening: Job? = null
@@ -84,9 +92,12 @@ internal class CourseHub(
         ids = library.subscriptions(next)
         for (course in next + local) {
             course.lessons.forEach { copies[it.id]=library.cached(it) }
-            val wanted = previous[course.id] ?: library.selectedId(course)
-            val pos = course.lessons.indexOfFirst { it.id==preferred }
-            cursors[course.id] = if(pos>=0) pos else course.lessons.indexOfFirst { it.id==wanted }.coerceAtLeast(0)
+            val latest = library.recentId(course) ?: library.last
+            val pos = course.lessons.indexOfFirst { it.id==preferred }.takeIf { it>=0 }
+                ?: course.lessons.indexOfFirst { it.id==latest }
+            anchors[course.id] = pos.coerceAtLeast(0)
+            val wanted = previous[course.id] ?: course.lessons.getOrNull(pos)?.id ?: library.selectedId(course)
+            cursors[course.id] = course.lessons.indexOfFirst { it.id==wanted }.coerceAtLeast(0)
         }
         row = rows.indexOfFirst { c -> if(preferred!=null) c.lessons.any { it.id==preferred } else c.id==staying }
             .coerceAtLeast(0)
@@ -97,6 +108,7 @@ internal class CourseHub(
     }
 
     fun index(c: Course) = cursors[c.id] ?: 0
+    fun firstVisible(c: Course) = lessonRowStart(anchors[c.id] ?: 0,index(c),c.lessons.size)
     fun subscribed(c: Course) = c.id in ids
     fun cached(lesson: Lesson) = copies[lesson.id]==true
     fun downloaded(c: Course) = c.lessons.count { cached(it) }
@@ -251,8 +263,25 @@ internal class CourseHub(
         playing=false
         rows.firstOrNull { c -> c.lessons.any { it.id==lesson.id } }?.let { course ->
             row=rows.indexOf(course)
-            select(course,course.lessons.indexOfFirst { it.id==lesson.id })
+            val pos=course.lessons.indexOfFirst { it.id==lesson.id }
+            anchors[course.id]=pos
+            select(course,pos)
         }
+    }
+
+    fun swiped(c: Course, pos: Int) {
+        if (focus!=Focus.ROWS || pos !in c.lessons.indices) return
+        anchors[c.id]=pos
+        showHome(c)
+        select(c,pos)
+    }
+
+    fun toggleCompleted(c: Course, pos: Int) {
+        if (opening?.isActive==true || playing || focus!=Focus.ROWS) return
+        val lesson=c.lessons.getOrNull(pos) ?: return
+        showHome(c)
+        select(c,pos)
+        library.setCompleted(lesson,!library.bookmark(lesson).done)
     }
 
     fun activate(c: Course, pos: Int) {
@@ -261,7 +290,7 @@ internal class CourseHub(
         val lesson=c.lessons[pos]
         fun start() {
             playing=true
-            launch(lesson,c.lessons)
+            launch(lesson,c)
         }
         if (library.cached(lesson)) return start()
         message("正在下载 ${lesson.title}…")

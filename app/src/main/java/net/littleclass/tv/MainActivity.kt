@@ -3,6 +3,7 @@ package net.littleclass.tv
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -38,6 +39,8 @@ internal fun mapRemote(code: Int) = when (code) {
 class MainActivity : ComponentActivity() {
     private var route: ((Key) -> Unit)? = null
     private var allowRepeat: () -> Boolean = { true }
+    private var markLesson: (() -> Unit)? = null
+    private var pendingOk: Runnable? = null
     private var lastKey = 0L
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,7 +63,29 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val command = mapRemote(event.keyCode) ?: return super.dispatchKeyEvent(event)
         val handler = route ?: return super.dispatchKeyEvent(event)
+        // Only defer OK on the shelf. Menus and the player still react on key down.
+        if (command == Key.OK && event.action == KeyEvent.ACTION_UP) {
+            val pending = pendingOk ?: return true
+            cancelOk()
+            if (!event.isCanceled && markLesson != null) {
+                if (event.eventTime-event.downTime >= ViewConfiguration.getLongPressTimeout()) pending.run()
+                else handler(Key.OK)
+            }
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.repeatCount==0) {
+                cancelOk()
+                if (command==Key.OK && markLesson!=null) {
+                    val pending = Runnable {
+                        pendingOk=null
+                        markLesson?.invoke()
+                    }
+                    pendingOk=pending
+                    window.decorView.postDelayed(pending,ViewConfiguration.getLongPressTimeout().toLong())
+                    return true
+                }
+            }
             val now = SystemClock.uptimeMillis()
             val move = command in listOf(Key.LEFT,Key.RIGHT,Key.UP,Key.DOWN)
             if (event.repeatCount == 0 || (move && allowRepeat() && now-lastKey > 175)) {
@@ -71,16 +96,26 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    private fun cancelOk() {
+        pendingOk?.let { window.decorView.removeCallbacks(it) }
+        pendingOk=null
+    }
+
+    override fun onPause() {
+        cancelOk()
+        super.onPause()
+    }
+
     @Composable
     private fun Classroom(library: Library) {
         var playing by remember { mutableStateOf<Lesson?>(null) }
-        var lessonList by remember { mutableStateOf(emptyList<Lesson>()) }
+        var course by remember { mutableStateOf<Course?>(null) }
         var player by remember { mutableStateOf<LessonView?>(null) }
         val active = playing
 
-        fun launch(lesson: Lesson,list: List<Lesson>) {
-            library.last = lesson.id
-            lessonList = list
+        fun launch(lesson: Lesson,source: Course) {
+            library.recordStudy(source,lesson)
+            course = source
             playing = lesson
         }
 
@@ -103,7 +138,17 @@ class MainActivity : ComponentActivity() {
             if (active!=null) player?.press(key) ?: run { if (key==Key.BACK) leave() }
             else hub.key(key,this)
         }
-        SideEffect { route = ::handle; allowRepeat = { updates.state is UpdateUiState.Idle && (active==null || player?.acceptsRepeat==true) } }
+        val canMark = active==null && updates.state is UpdateUiState.Idle && hub.focus==Focus.ROWS
+        SideEffect {
+            route = ::handle
+            allowRepeat = { updates.state is UpdateUiState.Idle && (active==null || player?.acceptsRepeat==true) }
+            markLesson = if (canMark) {
+                {
+                    val current=hub.rows[hub.row]
+                    hub.toggleCompleted(current,hub.index(current))
+                }
+            } else null
+        }
         BackHandler { handle(Key.BACK) }
         DisposableEffect(active != null) {
             if(active!=null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -112,6 +157,8 @@ class MainActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().background(Pine)) {
             when {
                 active != null -> key(active.id) {
+                    val source = requireNotNull(course)
+                    val lessonList = source.lessons
                     val index = lessonList.indexOf(active)
                     LessonScreen(library, active, index>0 && library.cached(lessonList[index-1]),
                         index<lessonList.lastIndex && library.cached(lessonList[index+1]),
@@ -120,7 +167,7 @@ class MainActivity : ComponentActivity() {
                             if (playing==active) {
                                 val target=lessonList.getOrNull(index+delta)
                                 if(delta==0) leave()
-                                else if (target!=null && library.cached(target)) launch(target,lessonList)
+                                else if (target!=null && library.cached(target)) launch(target,source)
                             }
                         })
                 }

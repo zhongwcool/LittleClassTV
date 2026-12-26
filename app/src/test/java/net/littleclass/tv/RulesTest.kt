@@ -5,6 +5,18 @@ import org.junit.Test
 import android.view.KeyEvent
 
 class RulesTest {
+    @Test fun recentLessonStaysLeftUnlessTheRowWouldHaveEmptySlots() {
+        for (count in 1..8) {
+            for (recent in 0 until count) {
+                val start=lessonRowStart(recent,recent,count)
+                assertEquals(minOf(recent,(count-3).coerceAtLeast(0)),start)
+            }
+        }
+        // Moving left past the first visible lesson reveals earlier lessons.
+        assertEquals(3,lessonRowStart(anchor=5,selected=3,count=7))
+        assertEquals(4,lessonRowStart(anchor=1,selected=6,count=7))
+    }
+
     @Test fun remote() {
         assertEquals(Key.LEFT,mapRemote(KeyEvent.KEYCODE_DPAD_LEFT))
         assertEquals(Key.RIGHT,mapRemote(KeyEvent.KEYCODE_DPAD_RIGHT))

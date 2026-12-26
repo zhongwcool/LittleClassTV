@@ -6,6 +6,7 @@ import android.util.Base64
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -42,8 +43,7 @@ fun builtInCourse() = Course(BUILT_IN_ID, "使用指南", "入门", "",
     "看图学选课和订阅，再跟小狐狸试试点读和答题。",
     null, builtInLessons())
 
-data class Bookmark(val index: Int, val count: Int) {
-    val done get() = count > 1 && index == count - 1
+data class Bookmark(val index: Int, val count: Int, val done: Boolean = count > 1 && index == count - 1) {
     val resume get() = if (done) 0 else index
 }
 
@@ -105,13 +105,27 @@ class Library(private val context: Context, private val transport: OkHttpClient?
         get() = prefs.getString("last",null).orEmpty()
         set(value) { prefs.edit().putString("last",value).apply() }
 
+    fun recentId(course: Course) = prefs.getString("recent."+course.id,null)
+    fun recordStudy(course: Course, lesson: Lesson) {
+        prefs.edit().putString("last",lesson.id).putString("recent."+course.id,lesson.id).apply()
+    }
+
+    private val completionChanges = mutableStateMapOf<String,Boolean>()
+
     fun bookmark(lesson: Lesson): Bookmark {
-        // The earlier six-page guides have different steps at the same page numbers.
-        if (lesson.isGuide && prefs.getInt(lesson.id+".count",lesson.pages) != lesson.pages)
-            return Bookmark(0,lesson.pages)
         val count = if(lesson.pages>0 && !needsDownload(lesson)) lesson.pages
             else prefs.getInt(lesson.id+".count",lesson.pages)
-        return Bookmark(prefs.getInt(lesson.id,0).coerceIn(0,(count-1).coerceAtLeast(0)),count)
+        // The earlier six-page guides have different steps at the same page numbers.
+        val index = if (lesson.isGuide && prefs.getInt(lesson.id+".count",lesson.pages) != lesson.pages) 0
+            else prefs.getInt(lesson.id,0).coerceIn(0,(count-1).coerceAtLeast(0))
+        val progress = Bookmark(index,count)
+        val done = completionChanges[lesson.id] ?: prefs.getBoolean(lesson.id+".done",progress.done)
+        return progress.copy(done=done)
+    }
+
+    fun setCompleted(lesson: Lesson, done: Boolean) {
+        prefs.edit().putBoolean(lesson.id+".done",done).apply()
+        completionChanges[lesson.id]=done
     }
 
     // Remote IDs already include the origin. Keep one subscription order, including
@@ -140,7 +154,14 @@ class Library(private val context: Context, private val transport: OkHttpClient?
     }
     fun save(lesson: Lesson, index: Int, count: Int) {
         if (count in 1..9999 && index in 0 until count) {
-            prefs.edit().putInt(lesson.id,index).putInt(lesson.id+".count",count).apply()
+            val edit = prefs.edit().putInt(lesson.id,index).putInt(lesson.id+".count",count)
+            // After undoing completion, reaching the last page again can complete the lesson.
+            val key = lesson.id+".done"
+            if (!prefs.getBoolean(key,true) && index != prefs.getInt(lesson.id,-1)) {
+                edit.remove(key)
+                completionChanges.remove(lesson.id)
+            }
+            edit.apply()
         }
     }
 

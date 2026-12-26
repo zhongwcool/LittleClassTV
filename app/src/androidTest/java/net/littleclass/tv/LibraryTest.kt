@@ -20,6 +20,50 @@ internal fun Context.sampleLesson(index: Int = 0) =
 
 @RunWith(AndroidJUnit4::class)
 class LibraryTest {
+    @Test fun manualCompletionAndRecentLessonSurviveRestart() = runBlocking {
+        val bucket="test-progress-"+System.nanoTime()
+        val ctx=object:ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
+            override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences(bucket,mode)
+        }
+        val lib=Library(ctx)
+        val course=builtInCourse()
+        val lesson=course.lessons.last()
+        lib.save(lesson,7,lesson.pages)
+        lib.recordStudy(course,lesson)
+        fun restart()=CourseHub(Library(ctx),this,{_,_->},{})
+        val hub=restart()
+        assertEquals(2,hub.index(course))
+        assertEquals(0,hub.firstVisible(course))
+        hub.toggleCompleted(course,2)
+        assertTrue(lib.bookmark(lesson).done)
+        assertEquals(7,lib.bookmark(lesson).index)
+        assertEquals(0,lib.bookmark(lesson).resume)
+        hub.key(Key.LEFT,ctx)
+        assertEquals(1,hub.index(course))
+        assertEquals(0,hub.firstVisible(course))
+        assertEquals(lesson.id,lib.recentId(course))
+        lib.last="another-course"
+        val again=restart()
+        assertEquals(2,again.index(course))
+        assertEquals(0,again.firstVisible(course))
+        again.toggleCompleted(course,2)
+        assertEquals(7,again.library.bookmark(lesson).resume)
+        lib.save(lesson,43,44)
+        assertTrue(lib.bookmark(lesson).done)
+        lib.setCompleted(lesson,false)
+        lib.save(lesson,43,44)
+        assertFalse(Library(ctx).bookmark(lesson).done)
+        lib.save(lesson,42,44)
+        lib.save(lesson,43,44)
+        assertTrue(lib.bookmark(lesson).done)
+        for (pages in 0..1) {
+            val single=lesson.copy(id="single$pages",pages=pages)
+            lib.setCompleted(single,true)
+            if (pages==1) lib.save(single,0,1)
+            assertTrue(Library(ctx).bookmark(single).done)
+        }
+    }
+
     @Test fun downloadAndOfflineRetry() {
         val testContext=object:ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
             override fun getFilesDir()=File(cacheDir,"mock-feed").apply { mkdirs() }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -176,11 +178,21 @@ private fun Home(h: CourseHub) {
 private fun CourseRow(h: CourseHub,c: Course,current: Boolean) {
     val selected=h.index(c)
     val count=h.downloaded(c)
-    val start=(selected-2).coerceAtLeast(0)
+    val start=h.firstVisible(c)
     val horizontal=rememberLazyListState(start)
-    LaunchedEffect(start) { horizontal.scrollToItem(start) }
+    LaunchedEffect(c,start) {
+        horizontal.scrollToItem(start)
+        snapshotFlow {
+            if (horizontal.isScrollInProgress) null
+            else horizontal.layoutInfo.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset) }?.index
+        }
+            .collect { first ->
+                if (first!=null && first!=start) h.swiped(c,first)
+            }
+    }
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal=42.dp),verticalAlignment=Alignment.CenterVertically) {
+            if(start>0) Label("‹",18,Gold,true,Modifier.width(18.dp))
             Label(c.title,18,Milk,true,Modifier.widthIn(max=425.dp))
             Spacer(Modifier.width(10.dp))
             SourceTag(c)
@@ -189,27 +201,39 @@ private fun CourseRow(h: CourseHub,c: Course,current: Boolean) {
             Label("$state    ·    共 ${c.lessons.size} 课",12,Mint)
         }
         Spacer(Modifier.height(8.dp))
-        LazyRow(Modifier.fillMaxWidth(),state=horizontal,contentPadding=PaddingValues(horizontal=42.dp),
-            horizontalArrangement=Arrangement.spacedBy(15.dp),userScrollEnabled=false) {
-            itemsIndexed(c.lessons,key={_,item-> item.id}) { i,item ->
-                val focus=current && selected==i && h.focus==Focus.ROWS
-                val mark=h.library.bookmark(item)
-                Box(Modifier.width(282.dp).height(123.dp).clip(Tile).clickable { h.pick(c,i) }) {
-                    Art(h.library,item.cover,item.thumbnail,item.title)
-                    Box(Modifier.fillMaxSize().background(Dim))
-                    Tag((i+1).toString().padStart(2,'0'),focus)
-                    Row(Modifier.align(Alignment.BottomStart).padding(horizontal=13.dp,vertical=12.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Label(item.title,15,Color.White,true,Modifier.weight(1f))
-                        if(mark.index>0) Label(if(mark.done) "已完成" else "${mark.index+1} / ${mark.count}",12,Gold,true)
-                        else if(item.url!=null) Label(if(h.cached(item)) "离线" else "在线",11,Mint)
-                    }
-                    if(mark.index>0) Box(Modifier.align(Alignment.BottomStart)
-                        .fillMaxWidth((mark.index+1f)/mark.count).height(4.dp).background(Gold))
-                    if(focus) Box(Modifier.fillMaxSize().border(3.dp,Gold,Tile))
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=42.dp)) {
+            val gap=15.dp
+            val tileWidth=(maxWidth-gap*(LESSONS_PER_ROW-1))/LESSONS_PER_ROW
+            LazyRow(Modifier.fillMaxWidth(),state=horizontal,
+                flingBehavior=rememberSnapFlingBehavior(horizontal,SnapPosition.Start),
+                horizontalArrangement=Arrangement.spacedBy(gap)) {
+                itemsIndexed(c.lessons,key={_,item-> item.id}) { i,item ->
+                    val focus=current && selected==i && h.focus==Focus.ROWS
+                    LessonCard(h,item,i,focus,Modifier.width(tileWidth).height(123.dp).clip(Tile)
+                        .combinedClickable(onClick={ h.pick(c,i) }, onLongClick={ h.toggleCompleted(c,i) }))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LessonCard(h: CourseHub,item: Lesson,i: Int,focus: Boolean,modifier: Modifier) {
+    val mark=h.library.bookmark(item)
+    Box(modifier) {
+        Art(h.library,item.cover,item.thumbnail,item.title)
+        Box(Modifier.fillMaxSize().background(Dim))
+        Tag((i+1).toString().padStart(2,'0'),focus)
+        Row(Modifier.align(Alignment.BottomStart).padding(horizontal=13.dp,vertical=12.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            Label(item.title,15,Color.White,true,Modifier.weight(1f))
+            if(mark.done) Label("✓ 已完成",12,Gold,true)
+            else if(mark.index>0) Label("${mark.index+1} / ${mark.count}",12,Gold,true)
+            else if(item.url!=null) Label(if(h.cached(item)) "离线" else "在线",11,Mint)
+        }
+        if(mark.done || mark.index>0) Box(Modifier.align(Alignment.BottomStart)
+            .fillMaxWidth(if(mark.done) 1f else (mark.index+1f)/mark.count).height(4.dp).background(Gold))
+        if(focus) Box(Modifier.fillMaxSize().border(3.dp,Gold,Tile))
     }
 }
 
@@ -359,7 +383,15 @@ internal fun Shelf(h: CourseHub) {
             when {
                 h.focus==Focus.NAV -> { KeyTip("← →","选择功能");KeyTip("OK","进入");KeyTip("↓","浏览课程") }
                 h.browsing -> { KeyTip("方向键","选择");KeyTip("OK","查看或管理订阅");KeyTip("返回","我的课程") }
-                else -> { KeyTip("↑ ↓","切换课程");KeyTip("← →","选择课件");KeyTip("OK","进入课件");KeyTip("返回","顶部菜单") }
+                else -> {
+                    val course=h.rows[h.row]
+                    val done=h.library.bookmark(course.lessons[h.index(course)]).done
+                    KeyTip("↑ ↓","切换课程")
+                    KeyTip("← →","选择课件")
+                    KeyTip("OK","进入课件")
+                    KeyTip("长按 OK",if(done) "取消完成" else "标记完成")
+                    KeyTip("返回","顶部菜单")
+                }
             }
             Spacer(Modifier.weight(1f))
             Label(when {

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -37,6 +38,16 @@ class MarketTest {
             }
             SystemClock.sleep(320)
         }
+    }
+    private fun holdOk() {
+        val code=KeyEvent.KEYCODE_DPAD_CENTER
+        val down=SystemClock.uptimeMillis()
+        inst.runOnMainSync { activity.dispatchKeyEvent(KeyEvent(down,down,KeyEvent.ACTION_DOWN,code,0)) }
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+200L)
+        inst.runOnMainSync {
+            activity.dispatchKeyEvent(KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,code,0))
+        }
+        SystemClock.sleep(320)
     }
     @Test fun offlineMarketWithRemote() {
         // This fixture is never written to the normal installation.
@@ -98,6 +109,15 @@ class MarketTest {
             inst.runOnMainSync { activity.finish() }
             SystemClock.sleep(700)
             start()
+            val lastLesson=nature.lessons.last()
+            val done=library.bookmark(lastLesson).done
+            holdOk()
+            assertEquals(!done,library.bookmark(lastLesson).done)
+            holdOk()
+            assertEquals(done,library.bookmark(lastLesson).done)
+            send(KeyEvent.KEYCODE_DPAD_LEFT)
+            assertEquals(nature.lessons[2].id,library.selectedId(nature))
+            assertEquals(lastLesson.id,library.last)
             send(back,right,right,ok)
             assertEquals(builtin.lessons.first().id,library.selectedId(builtin))
             capture("scroll")
