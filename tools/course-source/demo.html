@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>课件源连通测试</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #0a2627; color: #fffae9; font-family: sans-serif; }
+#stage { width: 100vw; height: 100vh; padding: 8vh 8vw; display: flex; flex-direction: column; }
+h1 { font-size: 4vw; margin: 0 0 2vh; }
+p { font-size: 2.2vw; line-height: 1.6; }
+#count { margin-top: auto; font-size: 2vw; }
+#toolbar { display: flex; gap: 1vw; padding: 2vh 8vw; }
+button { font: inherit; padding: .6em 1em; }
+</style>
+</head>
+<body>
+<main id="stage">
+  <h1 id="chapter">课件源连通测试</h1>
+  <p id="page">如果电视能打开这一课，说明目录、下载和播放接口已经接通。</p>
+  <div id="count">1 / 2</div>
+</main>
+<div id="toolbar">
+  <button id="prev">上一页</button>
+  <button id="next">下一页</button>
+</div>
+<dialog id="index"></dialog>
+<script>
+const LessonPlayer = {
+  mount() {
+    const pages = [
+      '如果电视能打开这一课，说明目录、下载和播放接口已经接通。',
+      '部署完成后，把正式课件加入 catalog.json，并递增 revision。'
+    ];
+    let current = 0;
+    const show = index => {
+      current = Math.max(0, Math.min(index, pages.length - 1));
+      document.getElementById('page').textContent = pages[current];
+      document.getElementById('count').textContent = (current + 1) + ' / ' + pages.length;
+    };
+    document.getElementById('prev').onclick = () => show(current - 1);
+    document.getElementById('next').onclick = () => show(current + 1);
+    window.tvCourse = {seek: show, stop() {}, remember() { return {}; }, restore() {}};
+    show(0);
+  }
+};
+LessonPlayer.mount(document.getElementById('stage'));
+</script>
+</body>
+</html>

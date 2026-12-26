@@ -1,0 +1,6 @@
+# 将域名换成用户的站点，并先把课件源以 HTTP 方式监听在 127.0.0.1:18080。
+# Caddy 会自动申请并续期系统信任的证书。
+classroom.example {
+	encode gzip
+	reverse_proxy 127.0.0.1:18080
+}

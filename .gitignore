@@ -33,3 +33,8 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Local course source sites and generated certificates
+/course-site/
+tools/course-source/certs/
+**/server.key
