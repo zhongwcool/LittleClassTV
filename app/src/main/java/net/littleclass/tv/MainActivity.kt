@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
             UpdateHub(createAppUpdater(applicationContext), scope, updatesEnabled(applicationContext))
         }
         LaunchedEffect(hub) {
-            if(library.source.isNotBlank()) hub.sync(library.source,silent=true)
+            hub.syncAll()
         }
         LaunchedEffect(updates) { updates.check() }
         fun leave() {

@@ -193,7 +193,10 @@ private fun CourseRow(h: CourseHub,c: Course,current: Boolean) {
     LaunchedEffect(start) { horizontal.scrollToItem(start) }
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal=42.dp),verticalAlignment=Alignment.CenterVertically) {
-            Label(c.title,18,Milk,true,Modifier.weight(1f))
+            Label(c.title,18,Milk,true,Modifier.widthIn(max=425.dp))
+            Spacer(Modifier.width(10.dp))
+            SourceTag(c)
+            Spacer(Modifier.weight(1f))
             val state=if(count==c.lessons.size) "可离线播放" else "已保存 $count 课"
             Label("$state    ·    共 ${c.lessons.size} 课",12,Mint)
         }
@@ -223,6 +226,12 @@ private fun CourseRow(h: CourseHub,c: Course,current: Boolean) {
 }
 
 @Composable
+private fun SourceTag(c: Course) {
+    Label(c.sourceLabel,11,Mint,true,Modifier.widthIn(max=159.dp)
+        .background(Pine.copy(.9f),Pill).padding(horizontal=9.dp,vertical=3.dp))
+}
+
+@Composable
 private fun Market(h: CourseHub) {
     val filterRow=rememberLazyListState()
     val grid=rememberLazyGridState()
@@ -249,6 +258,7 @@ private fun Market(h: CourseHub) {
                 Box(Modifier.height(163.dp).clip(Tile).clickable { h.detail(i) }) {
                     Art(h.library,c.cover,c.lessons.first().artwork,c.title)
                     Box(Modifier.fillMaxSize().background(Dim))
+                    Box(Modifier.align(Alignment.TopEnd).padding(10.dp)) { SourceTag(c) }
                     Tag(if(c.offlineOnly) "仅本机" else if(h.subscribed(c)) "✓ 已订阅" else "查看课程",h.subscribed(c))
                     Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
                         Label(c.title,17,Color.White,true)
@@ -256,17 +266,6 @@ private fun Market(h: CourseHub) {
                             .joinToString("   ·   "),12,Milk)
                     }
                     if(focus) Box(Modifier.fillMaxSize().border(3.dp,Gold,Tile))
-                }
-            }
-            if(h.showServerTile) item {
-                val focus=h.focus==Focus.MARKET && h.card==h.market.size
-                Column(Modifier.height(163.dp).clip(Tile).background(Ghost)
-                    .border(3.dp,if(focus) Gold else Color.Transparent,Tile).clickable { h.detail(h.market.size) }
-                    .padding(22.dp),verticalArrangement=Arrangement.Center) {
-                    Label("连接课程服务器",17,Gold,true)
-                    Spacer(Modifier.height(9.dp))
-                    Label("按 OK 添加课程站点",13,Milk)
-                    Label("更多学科与课程，无需登录",13,Mint)
                 }
             }
         }
@@ -284,6 +283,7 @@ private fun CourseDetails(h: CourseHub) {
             Spacer(Modifier.width(18.dp))
             Column {
                 Label(c.title,21,heavy=true)
+                Label("来源  ${c.sourceLabel}",13,Mint)
                 Label(listOf(c.subject,c.stage,"共 ${c.lessons.size} 课").filter { it.isNotBlank() }.joinToString("  ·  "),13,Gold)
                 Spacer(Modifier.height(6.dp))
                 Text(c.description.ifBlank { "使用遥控器选择课件，学习进度自动保存在本机。" },
@@ -309,6 +309,53 @@ private fun CourseDetails(h: CourseHub) {
 }
 
 @Composable
+private fun SourceManager(h: CourseHub) {
+    val context=LocalContext.current
+    val list=rememberLazyListState()
+    LaunchedEffect(h.sourceRow) {
+        if(h.sourceRow>=0) list.scrollToItem((h.sourceRow-2).coerceAtLeast(0))
+    }
+    Overlay {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Label("课程源",22,Milk,true,Modifier.weight(1f))
+            Row(Modifier.background(Ghost,Pill).padding(3.dp)) {
+                h.sourceCommands.forEachIndexed { index, command ->
+                    Choice(command.label,h.sourceRow<0 && h.sourceAction==index) { h.manageSource(context,-1,index) }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        val localSelected=h.sourceRow<0 && h.sourceCommands.getOrNull(h.sourceAction)==SourceCommand.LOCAL
+        Label(if(localSelected) "通过 ADB 连接本机 Docker · ${h.library.localSource}"
+            else "各来源的课程会在课程市场一起展示，订阅只保存在这台电视上。",13,Mint)
+        Spacer(Modifier.height(16.dp))
+        if(h.sources.isEmpty()) {
+            Label("尚未添加课程源，仍可使用内置课程。",14,Gold)
+        } else LazyColumn(Modifier.heightIn(max=211.dp),state=list,
+            verticalArrangement=Arrangement.spacedBy(8.dp),userScrollEnabled=false) {
+            itemsIndexed(h.sources,key={_,site->site}) { i,site ->
+                val selected=h.sourceRow==i
+                Row(Modifier.fillMaxWidth().height(65.dp).background(if(selected) Ghost else Pine,Tile)
+                    .padding(start=16.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Label(site.removePrefix("https://"),16,Milk,true)
+                        Label(h.sourceStatus(site),12,Mint)
+                    }
+                    Choice("刷新",selected && h.sourceAction==0) { h.manageSource(context,i,0) }
+                    Choice("移除",selected && h.sourceAction==1) { h.manageSource(context,i,1) }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement=Arrangement.spacedBy(18.dp)) {
+            KeyTip("方向键","选择")
+            KeyTip("OK","确认")
+            KeyTip("返回","关闭")
+        }
+    }
+}
+
+@Composable
 internal fun Shelf(h: CourseHub) {
     val context=LocalContext.current
     Box(Modifier.fillMaxSize()) {
@@ -324,7 +371,7 @@ internal fun Shelf(h: CourseHub) {
             }
             Spacer(Modifier.weight(1f))
             Label(when {
-                h.busy -> "正在同步…"
+                h.busy -> "正在刷新课程…"
                 h.saving.isNotBlank() -> h.saving
                 h.browsing -> "本机订阅 · 无需登录"
                 h.rows.isNotEmpty() -> "${h.row+1} / ${h.rows.size} 门课程"
@@ -342,17 +389,18 @@ internal fun Shelf(h: CourseHub) {
                 Choice("确认取消",h.confirm) { h.decide(true) }
             }
         }
-        if(h.setting) Overlay {
-            Label("课程服务器",22,heavy=true)
-            Spacer(Modifier.height(10.dp))
-            Label(h.library.source.ifBlank { "请连接发布课程的 HTTPS 站点，输入根地址即可" },14,Gold)
+        if(h.focus==Focus.SOURCES) SourceManager(h)
+        if(h.focus==Focus.REMOVE_SOURCE) Overlay {
+            Label("移除课程源？",21,heavy=true)
             Spacer(Modifier.height(8.dp))
-            Label("无需账号。切换站点时将分别保留本机订阅和下载。",14,Mint)
+            Label(h.sources[h.sourceRow],15,Gold,true)
+            Spacer(Modifier.height(8.dp))
+            Text("该源的课程将从首页和市场隐藏。订阅、下载和进度会留在本机，重新添加同一地址即可恢复。",
+                color=Mint,fontSize=14.sp,lineHeight=21.sp)
             Spacer(Modifier.height(18.dp))
             Row(Modifier.background(Ghost,Pill).padding(4.dp)) {
-                listOf("设置地址","同步列表").forEachIndexed { i,title ->
-                    Choice(title,h.serverAction==i) { h.server(context,i) }
-                }
+                Choice("保留",!h.confirm) { h.decideSource(false) }
+                Choice("确认移除",h.confirm) { h.decideSource(true) }
             }
         }
         if(h.focus==Focus.HELP) Help { h.key(Key.BACK,context) }
@@ -369,6 +417,7 @@ fun Help(close:()->Unit) {
             Spacer(Modifier.height(15.dp))
             listOf("首页" to "上下切换课程，左右选课件，返回键进入顶部菜单",
                 "市场" to "按 OK 查看课程并订阅，订阅和进度保存在本机",
+                "课程源" to "可添加多个 HTTPS 地址，也可单独刷新或移除",
                 "←    →" to "上一步、下一步，一直按右键也能完成授课",
                 "OK" to "封面开始上课，课堂中重听当前内容",
                 "↑" to "展开授课工具，可跳过环节、换课或调整设置",

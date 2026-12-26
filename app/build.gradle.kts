@@ -12,8 +12,8 @@ android {
         minSdk = 25
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = (findProperty("VERSION_CODE") as String?)?.toIntOrNull() ?: 6
-        versionName = (findProperty("VERSION_NAME") as String?) ?: "2.0.0"
+        versionCode = (findProperty("VERSION_CODE") as String?)?.toIntOrNull() ?: 20100
+        versionName = (findProperty("VERSION_NAME") as String?) ?: "2.1.0"
     }
 
     flavorDimensions += "distribution"

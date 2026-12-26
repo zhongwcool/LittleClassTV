@@ -133,8 +133,11 @@ class LibraryTest {
         offline=false
         lib.download(updated,false)
         assertFalse(lib.needsDownload(updated))
-        lib.syncCourses("another.invalid")
-        assertEquals(listOf("builtin"),restart().rows.map { it.id })
+        val second=lib.syncCourses("another.invalid").first()
+        assertNotEquals(course.id,second.id)
+        assertNotEquals(lesson.id,second.lessons.first().id)
+        assertEquals(listOf(course.id),restart().rows.map { it.id })
+        assertTrue(restart().market.any { it.id==second.id })
         lib.syncCourses("demo.invalid")
         assertEquals(listOf(course.id),restart().rows.map { it.id })
         removed=true
@@ -143,5 +146,104 @@ class LibraryTest {
         assertTrue(retained.offlineOnly)
         assertEquals(lesson.id,retained.lessons.first().id)
         assertTrue(retained.lessons.all(lib::cached))
+    }
+
+    @Test fun dockerSourceIsOptInAndCanBeAddedAgainAfterRemoval() = runBlocking {
+        val bucket="test-docker-"+System.nanoTime()
+        val ctx=object:ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
+            override fun getFilesDir()=File(cacheDir,bucket).apply { mkdirs() }
+            override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences(bucket,mode)
+        }
+        val local="https://127.0.0.1:18443"
+        val http=OkHttpClient.Builder().addInterceptor { chain ->
+            val request=chain.request()
+            check(request.url.toString()=="$local/api/courses")
+            Response.Builder().request(request).code(200).protocol(Protocol.HTTP_1_1)
+                .message("OK").body("""{"courses":[]}""".toResponseBody()).build()
+        }.build()
+        val h=CourseHub(Library(ctx,http),this,{_,_->},{})
+        assertEquals(listOf(DEFAULT_SOURCE),h.sources)
+        h.navigate(Tab.SOURCES)
+        h.key(Key.RIGHT,ctx)
+        assertEquals(SourceCommand.LOCAL,h.sourceCommands[h.sourceAction])
+        h.key(Key.OK,ctx)
+        kotlinx.coroutines.withTimeout(5000) { while(h.busy) kotlinx.coroutines.delay(20) }
+        assertEquals(listOf(DEFAULT_SOURCE,local),Library(ctx,http).sources)
+        assertEquals(listOf(SourceCommand.ADD,SourceCommand.REFRESH),h.sourceCommands)
+        assertEquals(local,h.sources[h.sourceRow])
+        h.key(Key.RIGHT,ctx)
+        h.key(Key.OK,ctx)
+        h.key(Key.RIGHT,ctx)
+        h.key(Key.OK,ctx)
+        assertEquals(listOf(DEFAULT_SOURCE),Library(ctx,http).sources)
+        assertTrue(SourceCommand.LOCAL in h.sourceCommands)
+    }
+
+    @Test fun multipleSourcesWithMatchingCourseCodes() = runBlocking {
+        val bucket="test-sources-"+System.nanoTime()
+        val ctx=object:ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
+            override fun getFilesDir()=File(cacheDir,bucket).apply { mkdirs() }
+            override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences(bucket,mode)
+        }
+        val prefs=ctx.getSharedPreferences("library",0)
+        val first="https://first.invalid"
+        val second="https://second.invalid:8443"
+        var down=false
+        val http=OkHttpClient.Builder().addInterceptor { chain ->
+            val request=chain.request()
+            val host=request.url.host
+            if(host=="bad.invalid" || (down && host=="first.invalid")) throw IOException("offline")
+            val bytes=when(request.url.encodedPath) {
+                "/api/courses" -> """{"courses":[{"code":"same","title":"${if(down) "updated" else "same"}","lessons":[{"code":"one","title":"One"}]}]}""".toByteArray()
+                else -> ctx.assets.open("lessons/story0.html").use { it.readBytes() }
+            }
+            Response.Builder().request(request).code(200).protocol(Protocol.HTTP_1_1)
+                .message("OK").body(bytes.toResponseBody()).build()
+        }.build()
+        val lib=Library(ctx,http)
+        assertEquals(listOf(DEFAULT_SOURCE),lib.sources)
+        prefs.edit().putString("site",first).commit()
+        assertEquals(listOf(DEFAULT_SOURCE,first),lib.sources)
+        lib.removeSource(DEFAULT_SOURCE)
+        val a=lib.syncCourses(first).single()
+        val b=lib.syncCourses(second).single()
+        lib.syncCourses(" SECOND.invalid:8443/ ")
+        assertTrue(runCatching { lib.syncCourses("bad.invalid") }.isFailure)
+        assertEquals(listOf(first,second),lib.sources)
+        assertEquals("first.invalid",a.sourceLabel)
+        assertEquals("second.invalid:8443",b.sourceLabel)
+        assertEquals("内置",builtInCourse().sourceLabel)
+        assertNotEquals(a.id,b.id)
+        lib.saveSubscriptions(listOf(b.id,a.id))
+        lib.save(a.lessons.first(),2,44)
+        fun hub()=CourseHub(Library(ctx,http),this,{_,_->},{})
+        val h=hub()
+        assertEquals(listOf(b,a),h.rows)
+        assertEquals(0,lib.bookmark(b.lessons.first()).index)
+        down=true
+        h.syncAll()
+        kotlinx.coroutines.withTimeout(8000) { while(h.busy) kotlinx.coroutines.delay(30) }
+        assertTrue(h.sourceStatus(first).contains("暂不可用"))
+        assertEquals(listOf("updated","same"),h.rows.map { it.title })
+        h.navigate(Tab.SOURCES)
+        h.key(Key.DOWN,ctx)
+        h.key(Key.RIGHT,ctx)
+        h.key(Key.OK,ctx)
+        h.key(Key.BACK,ctx)
+        assertEquals(2,h.sources.size)
+        h.key(Key.OK,ctx)
+        h.key(Key.RIGHT,ctx)
+        h.key(Key.OK,ctx)
+        assertEquals(listOf(second),Library(ctx,http).sources)
+        assertEquals(listOf(b.id),hub().rows.map { it.id })
+        down=false
+        h.addSource(first)
+        kotlinx.coroutines.withTimeout(8000) { while(h.busy) kotlinx.coroutines.delay(30) }
+        assertEquals(listOf(b.id,a.id),hub().rows.map { it.id })
+        assertEquals(2,lib.bookmark(a.lessons.first()).index)
+        lib.removeSource(first)
+        lib.removeSource(second)
+        assertTrue(Library(ctx,http).sources.isEmpty())
+        assertEquals(listOf(builtInCourse()),hub().market)
     }
 }

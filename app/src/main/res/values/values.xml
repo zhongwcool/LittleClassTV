@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">小小课堂</string>
+    <string name="local_course_source" translatable="false"></string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowBackground">#0B2929</item>

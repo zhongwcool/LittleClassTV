@@ -28,8 +28,11 @@ data class Lesson(
 
 data class Course(
     val id: String, val title: String, val subject: String, val stage: String,
-    val description: String, val cover: String?, val lessons: List<Lesson>, val offlineOnly: Boolean = false
-)
+    val description: String, val cover: String?, val lessons: List<Lesson>, val offlineOnly: Boolean = false,
+    val source: String? = null
+) {
+    val sourceLabel get() = source?.removePrefix("https://") ?: "内置"
+}
 
 fun builtInCourse() = Course("builtin", "童话英语启蒙", "英语", "",
     "跟着小狐狸、麦克斯和小兔皮普探索地点、衣物、蔬菜与四季，练习用英语表达喜好。",
@@ -49,6 +52,8 @@ fun builtInLessons() = listOf(
         30, R.drawable.story2, R.drawable.scene2)
 )
 
+internal const val DEFAULT_SOURCE = "https://47.100.194.111"
+
 fun normalizeAddress(raw: String): String {
     val s = raw.trim().trimEnd('/')
     val u = (if ("://" in s) s else "https://$s").toHttpUrlOrNull()
@@ -64,14 +69,34 @@ private fun uniqueKey(value: String) = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
 
 class Library(private val context: Context, private val transport: OkHttpClient? = null) {
+    val localSource = context.getString(R.string.local_course_source).takeIf { it.isNotBlank() }
     private val prefs = context.getSharedPreferences("library",Context.MODE_PRIVATE)
     private val client by lazy {
         transport ?: OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .connectTimeout(8,TimeUnit.SECONDS).callTimeout(40,TimeUnit.SECONDS).build()
     }
-    var source: String
-        get() = prefs.getString("site","").orEmpty()
-        private set(value) { prefs.edit().putString("site",value).apply() }
+    private fun storedList(key: String): List<String>? {
+        val raw = prefs.getString(key,null) ?: return null
+        return runCatching {
+            val items = JSONArray(raw)
+            List(items.length()) { items.getString(it) }.distinct()
+        }.getOrNull()
+    }
+
+    // A saved empty list means the user removed the last source.
+    val sources: List<String>
+        get() {
+            val addresses = storedList("courseSources")
+                ?: listOf(DEFAULT_SOURCE, prefs.getString("site",null).orEmpty())
+            return addresses.mapNotNull { runCatching { normalizeAddress(it) }.getOrNull() }.distinct()
+        }
+
+    private fun saveSources(next: List<String>) {
+        prefs.edit().putString("courseSources", JSONArray(next).toString()).apply()
+    }
+
+    fun removeSource(site: String) = saveSources(sources - site)
+
     var last: String
         get() = prefs.getString("last","story0").orEmpty()
         set(value) { prefs.edit().putString("last",value).apply() }
@@ -82,23 +107,24 @@ class Library(private val context: Context, private val transport: OkHttpClient?
         return Bookmark(prefs.getInt(lesson.id,0).coerceIn(0,(count-1).coerceAtLeast(0)),count)
     }
 
-    // The first run after upgrading restores previously downloaded classes. An explicit
-    // empty list is meaningful: never silently re-subscribe after the last removal.
+    // Remote IDs already include the origin. Keep one subscription order, including
+    // IDs hidden by source removal, so re-adding a source restores its courses.
     fun subscriptions(catalog: List<Course>): List<String> {
-        val key = "subscriptions." + uniqueKey(source)
-        val raw = prefs.getString(key,null)
-        if (raw == null) {
-            val initial = catalog.filter { c -> c.id=="builtin" || c.lessons.any { cached(it) || it.id == last } }
-                .map { it.id }
-            saveSubscriptions(initial)
-            return initial
-        }
-        val values = JSONArray(raw)
-        return List(values.length()) { values.getString(it) }
+        storedList("subscriptionOrder")?.let { return it }
+        val active = prefs.getString("site", "").orEmpty()
+        val previous = storedList("subscriptions." + uniqueKey(active))
+        val initial = previous ?: catalog.filter { c ->
+            c.id=="builtin" || c.lessons.any { cached(it) || it.id==last }
+        }.map { it.id }
+        // Older versions saved separate subscriptions per origin. Only the last
+        // active origin determines whether the single built-in course is shown.
+        val others = prefs.all.keys.filter { it.startsWith("subscriptions.") }
+            .flatMap { storedList(it).orEmpty() }.filterNot { it=="builtin" }
+        return (initial + others).distinct().also { saveSubscriptions(it) }
     }
 
     fun saveSubscriptions(ids: List<String>) {
-        prefs.edit().putString("subscriptions."+uniqueKey(source), JSONArray(ids.distinct()).toString()).apply()
+        prefs.edit().putString("subscriptionOrder", JSONArray(ids.distinct()).toString()).apply()
     }
 
     fun selectedId(course: Course) = prefs.getString("focus."+course.id,null)
@@ -162,7 +188,7 @@ class Library(private val context: Context, private val transport: OkHttpClient?
                 if (lessons.isEmpty()) continue
                 add(Course("course"+uniqueKey(base),title,course.text("subject").ifBlank { "综合" },
                     course.text("stage"),course.text("description"),
-                    cover ?: lessons.firstNotNullOfOrNull { it.cover },lessons,offline))
+                    cover ?: lessons.firstNotNullOfOrNull { it.cover },lessons,offline,site))
             }
         }.distinctBy { it.id }
     }
@@ -174,14 +200,22 @@ class Library(private val context: Context, private val transport: OkHttpClient?
         JSONObject(AtomicFile(manifest(site)).readFully().decodeToString())
     }.getOrNull()
 
-    fun offlineCourses(): List<Course> = runCatching {
-        val site=source
-        val data=saved(site) ?: return emptyList()
-        parse(site,data.getJSONArray("courses")) + parse(site,data.optJSONArray("offline") ?: JSONArray(),true)
-    }.getOrDefault(emptyList())
+    fun offlineCourses(): List<Course> = sources.flatMap { site ->
+        runCatching {
+            val data = saved(site) ?: return@flatMap emptyList()
+            parse(site,data.getJSONArray("courses")) + parse(site,data.optJSONArray("offline") ?: JSONArray(),true)
+        }.getOrDefault(emptyList())
+    }
 
-    suspend fun syncCourses(raw: String) = withContext(Dispatchers.IO) {
+    suspend fun syncCourses(raw: String): List<Course> {
         val site = normalizeAddress(raw)
+        val courses = withContext(Dispatchers.IO) { fetchCourses(site) }
+        // Register only after the response has been validated and saved.
+        if (site !in sources) saveSources(sources + site)
+        return courses
+    }
+
+    private fun fetchCourses(site: String): List<Course> {
         val bytes = request("$site/api/courses",8*1024*1024)
         val fresh = JSONObject(bytes.decodeToString()).getJSONArray("courses")
         val result = parse(site,fresh)
@@ -190,8 +224,7 @@ class Library(private val context: Context, private val transport: OkHttpClient?
         val retained = JSONArray()
         val old = saved(site)
         val available = result.mapTo(mutableSetOf()) { it.id }
-        val chosen = prefs.getString("subscriptions."+uniqueKey(site),null)?.let { JSONArray(it) }
-        val subscribed = chosen?.let { a -> List(a.length()) { a.getString(it) }.toSet() }
+        val subscribed = (storedList("subscriptionOrder") ?: storedList("subscriptions."+uniqueKey(site)))?.toSet()
         if(old!=null) for(key in listOf("courses","offline")) {
             val rows=old.optJSONArray(key) ?: continue
             for(i in 0 until rows.length()) {
@@ -203,8 +236,7 @@ class Library(private val context: Context, private val transport: OkHttpClient?
         val offline=parse(site,retained,true)
         val data=JSONObject().put("courses",fresh).put("offline",retained)
         write(manifest(site),data.toString().encodeToByteArray())
-        source = site
-        result+offline
+        return result+offline
     }
 
     fun needsDownload(lesson: Lesson) = !cached(lesson) || (lesson.url != null && lesson.revision > 0 &&

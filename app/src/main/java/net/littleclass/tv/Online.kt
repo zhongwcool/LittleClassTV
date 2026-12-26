@@ -7,9 +7,12 @@ import android.widget.EditText
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
-internal enum class Focus { NAV, ROWS, FILTERS, MARKET, DETAIL, REMOVE, HELP }
+internal enum class Focus { NAV, ROWS, FILTERS, MARKET, DETAIL, REMOVE, SOURCES, REMOVE_SOURCE, HELP }
 internal enum class Tab(val label: String) {
-    HOME("我的课程"), MARKET("课程市场"), SERVER("服务器"), HELP("遥控说明")
+    HOME("我的课程"), MARKET("课程市场"), SOURCES("课程源"), HELP("遥控说明")
+}
+internal enum class SourceCommand(val label: String) {
+    ADD("添加课程源"), LOCAL("添加本地源"), REFRESH("全部刷新")
 }
 
 /** One remote cursor per course. Only this device knows which courses were chosen. */
@@ -24,8 +27,6 @@ internal class CourseHub(
     val rows by derivedStateOf { ids.mapNotNull(catalog.associateBy { it.id }::get) }
     private val visible by derivedStateOf { catalog.filter { !it.offlineOnly || subscribed(it) } }
     val filters by derivedStateOf { listOf("全部") + visible.map { it.subject }.distinct().filter { it!="全部" } }
-    val showServerTile get() = library.source.isBlank()
-    private val lastMarketCard get() = market.lastIndex + if(showServerTile) 1 else 0
     var filter by mutableIntStateOf(0)
         private set
     val market by derivedStateOf {
@@ -45,13 +46,20 @@ internal class CourseHub(
         private set
     var confirm by mutableStateOf(false)
         private set
-    var serverAction by mutableIntStateOf(0)
+    var sources by mutableStateOf(library.sources)
         private set
-    var setting by mutableStateOf(false)
+    val sourceCommands by derivedStateOf {
+        buildList {
+            add(SourceCommand.ADD)
+            if (library.localSource?.let { it !in sources } == true) add(SourceCommand.LOCAL)
+            if (sources.isNotEmpty()) add(SourceCommand.REFRESH)
+        }
+    }
+    var sourceRow by mutableIntStateOf(-1)
+        private set
+    var sourceAction by mutableIntStateOf(0)
         private set
     var status by mutableStateOf("")
-        private set
-    var busy by mutableStateOf(false)
         private set
     var saving by mutableStateOf("")
         private set
@@ -86,7 +94,8 @@ internal class CourseHub(
             .coerceAtLeast(0)
         filter = filters.indexOf(subject).coerceAtLeast(0)
         card = market.indexOfFirst { it.id==previousMarket }.coerceAtLeast(0)
-        if (focus in listOf(Focus.REMOVE,Focus.DETAIL) && market[card].id!=previousMarket) focus=Focus.MARKET
+        if (focus in listOf(Focus.REMOVE,Focus.DETAIL) && market.getOrNull(card)?.id!=previousMarket) focus=Focus.MARKET
+        if (focus==Focus.DETAIL) action=action.coerceAtMost(actions(market[card]).lastIndex)
         if (rows.isEmpty() && focus==Focus.ROWS) focus=Focus.NAV
     }
 
@@ -101,30 +110,116 @@ internal class CourseHub(
         notice=scope.launch { delay(4200);status="" }
     }
 
-    fun sync(address: String, silent: Boolean = false) {
-        if (busy || address.isBlank() || opening?.isActive==true) return
-        busy=true
-        scope.launch {
-            try {
-                val before=library.source
-                val courses=library.syncCourses(address)
-                load(listOf(local)+courses,if(before==library.source) null else library.last)
-                if (!silent) {
-                    setting=false
-                    showMarket()
-                    message("同步完成，站点共 ${courses.count { !it.offlineOnly }} 门课程")
-                }
-                downloadRows()
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                message(if(silent) "站点暂不可用，已保留本机课程" else e.message ?: "同步失败，请检查地址")
-            } finally { busy=false }
+    private val syncing = mutableStateMapOf<String, Job>()
+    private val unavailable = mutableStateMapOf<String, Boolean>()
+    val busy get() = syncing.isNotEmpty()
+
+    fun sourceStatus(site: String): String {
+        val count = catalog.count { it.source == site && !it.offlineOnly }
+        return when {
+            site in syncing -> "刷新中…"
+            site in unavailable -> "暂不可用 · 已缓存 $count 门"
+            else -> "$count 门课程"
         }
+    }
+
+    fun syncAll() {
+        for (site in sources) sync(site)
+    }
+
+    fun addSource(raw: String) {
+        val site = try { normalizeAddress(raw) } catch (e: IllegalArgumentException) {
+            message(e.message ?: "请检查课程源地址")
+            return
+        }
+        if (site in sources || site in syncing) {
+            message("该课程源已添加或正在验证")
+            return
+        }
+        sync(site, adding=true)
+    }
+
+    private fun sync(site: String, adding: Boolean = false) {
+        if (site in syncing) return
+        val job = scope.launch(start=CoroutineStart.LAZY) {
+            try {
+                val courses = library.syncCourses(site)
+                unavailable.remove(site)
+                sources = library.sources
+                val groups = catalog.groupBy { it.source }
+                load(listOf(local) + sources.flatMap { if (it==site) courses else groups[it].orEmpty() },null)
+                if (adding) {
+                    if (focus==Focus.SOURCES) {
+                        sourceRow = sources.indexOf(site)
+                        sourceAction = 0
+                    }
+                    message("已添加 ${site.removePrefix("https://")} · ${courses.count { !it.offlineOnly }} 门课程")
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (adding && site==library.localSource) message("本地源连接失败，请检查 Docker 服务和 ADB 端口转发")
+                else if (adding) message("添加失败，请检查 HTTPS 地址和课程接口")
+                else unavailable[site] = true
+                return@launch
+            } finally {
+                syncing.remove(site)
+            }
+            downloadRows()
+        }
+        syncing[site] = job
+        job.start()
+    }
+
+    fun manageSource(context: Context, row: Int, column: Int) {
+        sourceRow = row
+        sourceAction = column
+        if (row < 0) {
+            when (sourceCommands.getOrNull(column)) {
+                SourceCommand.REFRESH -> return syncAll()
+                SourceCommand.LOCAL -> return addSource(requireNotNull(library.localSource))
+                SourceCommand.ADD -> Unit
+                null -> return
+            }
+            val edit=EditText(context).apply {
+                inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                setSingleLine()
+                hint="https://"
+            }
+            AlertDialog.Builder(context).setTitle("添加课程源")
+                .setMessage("输入 HTTPS 地址，可包含端口。只添加你信任的课程源。")
+                .setView(edit)
+                .setPositiveButton("添加") {_,_-> addSource(edit.text.toString())}
+                .setNegativeButton("取消",null).show()
+            return
+        }
+        val site=sources.getOrNull(row) ?: return
+        if (column==0) sync(site) else {
+            confirm=false
+            focus=Focus.REMOVE_SOURCE
+        }
+    }
+
+    fun decideSource(remove: Boolean) {
+        if (remove) {
+            val site = sources[sourceRow]
+            syncing.remove(site)?.cancel()
+            unavailable.remove(site)
+            library.removeSource(site)
+            sources=library.sources
+            load(catalog.filterNot { it.source==site },null)
+            sourceRow=sourceRow.coerceAtMost(sources.lastIndex)
+            sourceAction=0
+            downloadRows()
+            message("已移除课程源，重新添加可恢复订阅")
+        }
+        focus=Focus.SOURCES
     }
 
     private fun downloadRows(force: Course? = null) {
         saveJob?.cancel()
-        val selected=rows.filterNot { it.offlineOnly }.sortedBy { it.id != force?.id }
+        val selected=rows.filterNot { course ->
+            course.offlineOnly || (course.id!=force?.id && course.source?.let { it in syncing || it in unavailable }==true)
+        }.sortedBy { it.id != force?.id }
         artJob?.cancel()
         artJob=scope.launch { selected.forEach { library.saveArt(it) } }
         saving=""
@@ -201,18 +296,14 @@ internal class CourseHub(
         when(target) {
             Tab.HOME -> if(rows.isEmpty() && !browsing) showMarket() else showHome()
             Tab.MARKET -> showMarket()
-            Tab.SERVER -> { setting=true;serverAction=if(library.source.isBlank()) 0 else 1 }
+            Tab.SOURCES -> { sourceRow=-1;sourceAction=0;focus=Focus.SOURCES }
             Tab.HELP -> focus=Focus.HELP
         }
     }
     fun chooseFilter(i: Int) { filter=i;card=0;focus=Focus.FILTERS }
     fun detail(i: Int) {
+        if (i !in market.indices) return
         card=i
-        if(i==market.size && showServerTile) {
-            serverAction=0
-            setting=true
-            return
-        }
         action=0
         focus=Focus.DETAIL
     }
@@ -252,21 +343,6 @@ internal class CourseHub(
         if(remove) change(market[card],false) else focus=Focus.DETAIL
     }
 
-    fun server(context: Context, i: Int) {
-        if(busy)return
-        if(i==1 && library.source.isNotBlank()) return sync(library.source)
-        val edit=EditText(context).apply {
-            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setSingleLine()
-            hint="https://"
-            setText(library.source)
-            setSelection(length())
-        }
-        AlertDialog.Builder(context).setTitle("课程服务器地址").setView(edit)
-            .setPositiveButton("连接") {_,_-> sync(edit.text.toString())}
-            .setNegativeButton("取消",null).show()
-    }
-
     fun key(k: Key, context: Context) {
         if(opening?.isActive==true) {
             if(k==Key.BACK){opening?.cancel();status=""}
@@ -274,12 +350,6 @@ internal class CourseHub(
         }
         val step=when(k){ Key.LEFT -> -1;Key.RIGHT -> 1;else -> 0 }
         val ok=k==Key.OK || k==Key.PLAY
-        if(setting) {
-            if(k==Key.BACK) setting=false
-            else if(ok) server(context,serverAction)
-            else serverAction=(serverAction+step).coerceIn(0,1)
-            return
-        }
         when(focus) {
             Focus.NAV -> when {
                 ok -> navigate(tab)
@@ -306,9 +376,9 @@ internal class CourseHub(
             Focus.MARKET -> when {
                 ok -> detail(card)
                 k==Key.UP -> if(card<3) focus=Focus.FILTERS else card-=3
-                k==Key.DOWN && card/3 < lastMarketCard/3 -> card=(card+3).coerceAtMost(lastMarketCard)
+                k==Key.DOWN && card/3 < market.lastIndex/3 -> card=(card+3).coerceAtMost(market.lastIndex)
                 k==Key.BACK -> showHome()
-                else -> card=(card+step).coerceIn(0,lastMarketCard)
+                else -> card=(card+step).coerceIn(0,market.lastIndex)
             }
             Focus.DETAIL -> when {
                 k==Key.BACK -> focus=Focus.MARKET
@@ -318,6 +388,23 @@ internal class CourseHub(
             Focus.REMOVE -> when {
                 k==Key.BACK -> decide(false)
                 ok -> decide(confirm)
+                step!=0 -> confirm=step>0
+            }
+            Focus.SOURCES -> when {
+                k==Key.BACK -> focus=Focus.NAV
+                ok -> manageSource(context,sourceRow,sourceAction)
+                k==Key.DOWN || k==Key.UP -> {
+                    sourceRow=(sourceRow + if(k==Key.DOWN) 1 else -1).coerceIn(-1,sources.lastIndex)
+                    sourceAction=0
+                }
+                step!=0 -> {
+                    val last=if (sourceRow<0) sourceCommands.lastIndex else 1
+                    sourceAction=(sourceAction+step).coerceIn(0,last)
+                }
+            }
+            Focus.REMOVE_SOURCE -> when {
+                k==Key.BACK -> decideSource(false)
+                ok -> decideSource(confirm)
                 step!=0 -> confirm=step>0
             }
             Focus.HELP -> if(ok || k==Key.BACK) focus=Focus.NAV

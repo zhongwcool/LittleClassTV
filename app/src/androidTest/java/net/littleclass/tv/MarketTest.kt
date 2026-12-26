@@ -69,7 +69,10 @@ class MarketTest {
                 .message("OK").body(body.toResponseBody()).build()
         }.build()
         val library=Library(context,http)
-        val oldSite=library.source
+        val prefs=context.getSharedPreferences("library",0)
+        val oldSources=prefs.getString("courseSources",null)
+        val oldOrder=prefs.getString("subscriptionOrder",null)
+        prefs.edit().putString("courseSources","[]").commit()
         val last=library.last
         val builtin=builtInCourse()
         try {
@@ -105,7 +108,7 @@ class MarketTest {
         } finally {
             if(::activity.isInitialized) inst.runOnMainSync { activity.finish() }
             library.last=last
-            context.getSharedPreferences("library",0).edit().putString("site",oldSite).commit()
+            prefs.edit().putString("courseSources",oldSources).putString("subscriptionOrder",oldOrder).commit()
         }
     }
 }
