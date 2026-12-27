@@ -148,7 +148,7 @@ class PlaybackTest {
         waitFor("tvKey('STATE').index===0")
     }
 
-    @Test(timeout=65000) fun exampleLesson() = book(builtInLessons().single { !it.isGuide }) {
+    @Test(timeout=65000) fun exampleLesson() = book(builtInLessons().single { it.id=="story0" }) {
         val ok=KeyEvent.KEYCODE_DPAD_CENTER
         val down=KeyEvent.KEYCODE_DPAD_DOWN
         val up=KeyEvent.KEYCODE_DPAD_UP
@@ -168,8 +168,34 @@ class PlaybackTest {
         waitFor("document.querySelectorAll('[data-answer]')[1].classList.contains('tv-point')")
         send(back,back)
         waitFor("true","missing")
-        assertEquals(26,library.bookmark(builtInLessons().last()).index)
+        assertEquals(26,library.bookmark(builtInLessons().single { it.id=="story0" }).index)
         send(ok)
         waitFor("tvKey('STATE').index===26")
+    }
+
+    @Test(timeout=65000) fun butterflyPreview() = book(builtInLessons().single { it.id=="butterfly" }) {
+        val ok=KeyEvent.KEYCODE_DPAD_CENTER
+        val down=KeyEvent.KEYCODE_DPAD_DOWN
+        val back=KeyEvent.KEYCODE_BACK
+        val right=KeyEvent.KEYCODE_DPAD_RIGHT
+        waitFor("document.querySelector('#chapter').textContent==='蝴蝶' && document.querySelector('#valley').naturalWidth>0 && document.querySelector('#flowers').naturalWidth>0")
+        capture("butterfly-scene")
+        send(down,down)
+        waitFor("document.querySelector('#depth').classList.contains('tv-point')")
+        send(ok)
+        waitFor("document.querySelector('#depth').getAttribute('aria-pressed')==='false'")
+        send(back,right)
+        waitFor("tvKey('STATE').index===1 && document.querySelector('#chapter').textContent==='风车'")
+        send(back)
+        waitFor("true","missing")
+        capture("butterfly-home")
+        send(ok)
+        waitFor("tvKey('STATE').index===1 && document.querySelector('#depth').getAttribute('aria-pressed')==='false'")
+        send(right)
+        waitFor("tvKey('STATE').index===2 && document.querySelector('#chapter').textContent==='花朵'")
+        send(KeyEvent.KEYCODE_DPAD_UP)
+        waitFor("tvKey('STATE').mode==='tools' && !document.querySelector('#tv-panel').textContent.includes('授课设置')")
+        send(ok)
+        waitFor("tvKey('STATE').mode==='directory' && document.querySelectorAll('#tv-panel .tv-item').length===3")
     }
 }

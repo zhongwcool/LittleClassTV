@@ -39,10 +39,17 @@ class RulesTest {
     @Test fun builtInCatalogMatchesAssets() {
         val books = builtInLessons()
         assertEquals(listOf("遥控器使用", "课程订阅"), books.filter { it.isGuide }.map { it.title })
-        assertEquals("story0", books.last().id)
-        assertEquals(44, books.single { !it.isGuide }.pages)
+        val examples=books.filter { it.isExample }
+        assertEquals(listOf("story0" to 44, "butterfly" to 3), examples.map { it.id to it.pages })
+        assertEquals(books.filterNot { it.isGuide }, examples)
+        assertEquals("新课件技术预览", books.single { it.id=="butterfly" }.title)
         assertEquals(books, builtInCourse().lessons)
         val folder = java.io.File("src/main/assets/lessons")
+        val explorer = books.single { it.id == "story0" }
+        assertEquals("小小探险家", explorer.title)
+        val story = folder.resolve("story0.html").readText()
+        assertTrue(story.contains("<title>${explorer.title} · ${explorer.english}"))
+        assertTrue(story.contains("""const LESSON_CONTENT = {"title":"${explorer.title}""""))
         val template = folder.resolve("../tv/guide.html").readText()
         assertEquals(books.map { it.id + ".html" }.toSet(), folder.list()?.toSet())
         for(lesson in books) {

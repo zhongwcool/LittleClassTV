@@ -223,7 +223,8 @@ private fun LessonCard(h: CourseHub,item: Lesson,i: Int,focus: Boolean,modifier:
     Box(modifier) {
         Art(h.library,item.cover,item.thumbnail,item.title)
         Box(Modifier.fillMaxSize().background(Dim))
-        Tag((i+1).toString().padStart(2,'0'),focus)
+        val number=(i+1).toString().padStart(2,'0')
+        Tag(if(item.isExample) "$number   ·   示例课程" else number,focus)
         Row(Modifier.align(Alignment.BottomStart).padding(horizontal=13.dp,vertical=12.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             Label(item.title,15,Color.White,true,Modifier.weight(1f))
@@ -312,6 +313,7 @@ private fun CourseDetails(h: CourseHub) {
             Row(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
                 Label((i+1).toString().padStart(2,'0'),14,Gold,true,Modifier.width(34.dp))
                 Label(item.title,14,Milk,true,Modifier.weight(1f))
+                if(item.isExample) Label("示例课程",12,Gold,true,Modifier.padding(end=14.dp))
                 if(item.pages>0) Label("${item.pages} 页",12,Mint)
             }
         }

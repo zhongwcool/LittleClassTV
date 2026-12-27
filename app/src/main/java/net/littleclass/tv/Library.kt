@@ -26,7 +26,7 @@ data class Lesson(
     val id: String, val title: String, val english: String, val topic: String,
     val pages: Int, val artwork: Int, val thumbnail: Int, val url: String? = null,
     val cover: String? = null, val hero: String? = null, val revision: Int = 0,
-    val isGuide: Boolean = false
+    val isGuide: Boolean = false, val isExample: Boolean = false
 )
 
 data class Course(
@@ -40,7 +40,7 @@ data class Course(
 private const val BUILT_IN_ID = "builtin"
 
 fun builtInCourse() = Course(BUILT_IN_ID, "使用指南", "入门", "",
-    "看图学选课和订阅，再跟小狐狸试试点读和答题。",
+    "看图学选课和订阅，跟小狐狸试试点读和答题，再跟着蝴蝶体验景深和视差。",
     null, builtInLessons())
 
 data class Bookmark(val index: Int, val count: Int, val done: Boolean = count > 1 && index == count - 1) {
@@ -52,8 +52,10 @@ fun builtInLessons() = listOf(
         3, R.drawable.guide_remote, R.drawable.guide_remote, isGuide = true),
     Lesson("subscription", "课程订阅", "", "进入课程市场   ·   选课   ·   确认订阅",
         3, R.drawable.guide_subscription, R.drawable.guide_subscription, isGuide = true),
-    Lesson("story0", "示例课 · 小小英语探险家", "Foxy’s Big Trip", "地点与衣物   ·   I like … best.",
-        44, R.drawable.story0, R.drawable.scene0)
+    Lesson("story0", "小小探险家", "Foxy’s Big Trip", "地点与衣物   ·   I like … best.",
+        44, R.drawable.story0, R.drawable.scene0, isExample = true),
+    Lesson("butterfly", "新课件技术预览", "", "田野里的英语   ·   景深、视差与振翅动画",
+        3, R.drawable.butterfly, R.drawable.butterfly, isExample = true)
 )
 
 internal const val DEFAULT_SOURCE = "https://47.100.194.111"

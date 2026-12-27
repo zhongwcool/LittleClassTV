@@ -5,6 +5,7 @@ function bootTV(options) {
   const stage = id('stage');
   if (!stage || !id('next') || !id('count')) return false;
   const guideHint = stage.querySelector('#guide-hint');
+  const visualDemo = stage.hasAttribute('data-visual-demo');
   const measure=()=>document.documentElement.style.setProperty('--television',innerHeight+'px');
   measure();
   window.addEventListener('resize',measure);
@@ -84,7 +85,8 @@ function bootTV(options) {
     mode='pick';
     pager.replaceChildren();
     point(items.find(b=>b.matches('[data-answer],[data-spot],[data-add]')) || items[0]);
-    notify('方向键  选择　　OK  '+(stage.querySelector('[data-answer]')?'答题':'点读')+'　　返回  结束互动',0);
+    const verb=visualDemo?'确认':stage.querySelector('[data-answer]')?'答题':'点读';
+    notify('方向键  选择　　OK  '+verb+'　　返回  结束互动',0);
   }
   function move(key) {
     const nodes=targets();
@@ -158,7 +160,7 @@ function bootTV(options) {
     const items=[
       {text:'课程目录',run:directory},
       ...(id('skip') && !id('skip').hidden?[{text:'跳过本环节',run:()=>fire('skip')}]:[]),
-      ...(!guideHint?[{text:'授课设置',run:preferences}]:[]),
+      ...(!guideHint && !visualDemo?[{text:'授课设置',run:preferences}]:[]),
       {text:'从头开始',run:()=>{ teach(); course?.seek(0);pageInfo() }},
       ...(options.prev?[{text:'上一课',run:()=>host('prev')}]:[]),
       ...(options.next?[{text:'下一课',run:()=>host('next')}]:[]),
@@ -293,7 +295,8 @@ function bootTV(options) {
         if(mode==='teach')pageInfo();
       }).observe(id('count'),{childList:true,characterData:true,subtree:true});
       pageInfo();
-      if(!guideHint)notify('← →  翻页　　 OK  '+(read().index?'重听':'开始')+'　　 ↑  授课工具　　 ↓  互动',4000);
+      if(visualDemo)notify('← →  切换镜头　　 ↓  调整特效　　 ↑  授课工具',4000);
+      else if(!guideHint)notify('← →  翻页　　 OK  '+(read().index?'重听':'开始')+'　　 ↑  授课工具　　 ↓  互动',4000);
     },50);
   }
   start();
