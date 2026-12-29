@@ -144,7 +144,7 @@ private fun Home(h: CourseHub) {
         val pages=if(mark.count>0) "   /   ${mark.count} 页" else ""
         Label("●   ${c.subject}   ·   第 ${h.index(c)+1} 课$pages",13,Gold,true)
         Spacer(Modifier.height(4.dp))
-        Label(lesson.title,if(lesson.title.length>12) 28 else 34,Milk,true)
+        Label(lesson.title,34,Milk,true)
         Spacer(Modifier.height(4.dp))
         Label(listOf(lesson.english,lesson.topic).filter { it.isNotBlank() }.joinToString("   ·   "),15,Mint)
         Spacer(Modifier.height(15.dp))

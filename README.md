@@ -21,6 +21,7 @@
 
 ## 开发
 
+- APK 内置课件随应用源码提交。新建的服务器课件请将源码、素材和成品放在 `tools/published/<课件编号>/`，部署目录使用 `course-site/`。这两个目录都由 Git 忽略。
 - 用 Android Studio 打开本仓库，安装 SDK 37.2 后运行 `app`。最低 API 为 25。
 - Windows 调试构建：`.\gradlew.bat :app:assembleGithubDebug`，产物在 `app/build/outputs/apk/github/debug/`。
 - 单元测试：`.\gradlew.bat :app:testGithubDebugUnitTest`。仪器测试加上 `-PisolatedTvTests`，以免覆盖日常安装包。

@@ -34,6 +34,14 @@ google-services.json
 # Android Profiling
 *.hprof
 
+# Server lessons: keep source, artwork and exports local.
+/tools/published/
+/tools/spring-festival/
+/tools/morning-abc/
+/tools/examples/*
+# Unpublished comparison for the built-in butterfly lesson.
+!/tools/examples/butterfly-three.html
+
 # Local course source sites and generated certificates
 /course-site/
 tools/course-source/certs/
